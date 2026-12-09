@@ -1,11 +1,11 @@
-const release = '2026.12.09-focus.3';
+const release = '2026.12.09-focus.4';
 const cacheName = 'english-focus-shell-' + release;
 const prefix = 'english-focus-shell-';
 const scope = self.registration.scope;
 const page = new URL('./index.html',scope).href;
 const start = new URL(scope).pathname;
 const core = ['index.html','listen.css','listen.js','engine.js','runtime.js','listen-data.js','feed.js',
-  'manifest.webmanifest','icon-192.png','icon-512.png'];
+  'manifest.webmanifest','icon-192.png','icon-512.png','focus-cover.webp'];
 const optional = ['pdf-transcript.js','vendor/pdfjs/pdf.min.mjs','vendor/pdfjs/pdf.worker.min.mjs','translate-worker.js','podcast-audio.js'];
 const allowed = new Set(core.concat(optional).map(name=>new URL(name,scope).href));
 
@@ -31,11 +31,11 @@ self.addEventListener('fetch',event=>{
   const key=home?page:url.href;
   if(!allowed.has(key))return;
   event.respondWith((async()=>{
-    const cache=await caches.open(cacheName);
-    const cached=await cache.match(key);
+    const cache=await caches.open(cacheName).catch(()=>null);
+    const cached=await cache?.match(key);
     if(cached)return cached;
     const response=await fetch(event.request);
-    if(response.ok&&!response.redirected)await cache.put(key,response.clone());
+    if(cache&&response.ok&&!response.redirected)await cache.put(key,response.clone()).catch(()=>{});
     return response;
   })());
 });

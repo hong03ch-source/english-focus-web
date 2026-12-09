@@ -3,55 +3,89 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f6f5f0">
+<meta name="theme-color" content="#f4f4ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141a16" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="icon" href="./icon-192.png">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="stylesheet" href="./listen.css">
 <title>English Focus · 播客精听</title>
 </head>
 <body>
-<header class="top"><a class="brand" href="./" aria-label="English Focus"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>English Focus</a><button id="update" class="utility">检查更新</button></header>
-<main>
-  <section class="setup" aria-labelledby="title">
-    <p class="eyebrow" id="channel">英语播客</p>
-    <h1 id="title">播客精听</h1>
-    <form id="importForm" class="import">
-      <label for="podcastUrl">播客链接</label>
-      <div class="linkRow"><input id="podcastUrl" type="url" inputmode="url" placeholder="粘贴播客单集、RSS 或音频链接"><button class="primary" id="resolve">导入</button></div>
-    </form>
-    <label class="pdfButton" for="pdfFile"><span class="pdfIcon" aria-hidden="true">▤</span><span id="pdfLabel">导入 PDF 文稿</span><span class="plus" aria-hidden="true">＋</span>
-      <input id="pdfFile" type="file" accept="application/pdf,.pdf">
-    </label>
-    <p id="status" class="status" role="status"></p>
-  </section>
-  <section id="reader" class="reader" aria-labelledby="readingTitle">
-    <header class="readerHeading"><div><h2 id="readingTitle">文稿</h2><p id="cue">导入节目后开始精听</p></div><div class="segmented" aria-label="文稿视图">
-      <button id="focusView" aria-pressed="true">定屏</button><button id="fullView" aria-pressed="false">全文</button>
-    </div></header>
-    <div class="readingArea" id="readingArea"><p class="empty">粘贴播客链接，导入 PDF 文稿。</p></div>
-    <div class="readerFoot">
-      <button id="bilingual" aria-pressed="true" hidden>双语</button>
-      <button id="translate" hidden>生成译文</button>
-      <button id="align" hidden>自动对齐</button>
-      <button id="cueTiming" hidden>校准本句</button>
+<header class="top">
+  <a class="brand" href="./" aria-label="English Focus"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>English Focus</span></a>
+  <nav class="headerActions" aria-label="学习工作台">
+    <button id="library" class="utility" type="button" hidden><span class="symbol stack" aria-hidden="true"></span><span>节目库</span></button>
+    <button id="immersion" class="utility" type="button" aria-pressed="false" hidden><span class="symbol expand" aria-hidden="true"></span><span id="immersionLabel">专注</span></button>
+    <button id="update" class="utility" type="button"><span class="symbol refresh" aria-hidden="true">↻</span><span id="updateLabel">检查更新</span></button>
+  </nav>
+</header>
+<main id="workspace" data-stage="start">
+  <aside class="setup" aria-labelledby="title">
+    <div class="episodeHeader">
+      <div class="episodeArt" aria-hidden="true"><img id="episodeCover" alt="" loading="lazy" hidden><span class="artFallback"><i></i><i></i><i></i><i></i><i></i></span></div>
+      <div class="episodeTitle">
+        <p id="channel" class="eyebrow">播客精听</p>
+        <h1 id="title">导入节目</h1>
+      </div>
     </div>
-    <p id="translationStatus" class="status" role="status"></p>
-    <p id="alignmentStatus" class="status" role="status"></p>
+    <details id="sources" open>
+      <summary><span id="sourceLabel">节目与文稿</span><span id="sourceDescription"></span><span class="symbol chevron" aria-hidden="true"></span></summary>
+      <div class="sourceBody">
+        <form id="importForm" class="import">
+          <label for="podcastUrl">播客链接</label>
+          <div class="linkRow"><input id="podcastUrl" type="url" inputmode="url" enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Apple Podcasts、RSS 或音频链接"><button type="submit" class="primary" id="resolve">导入</button></div>
+        </form>
+        <label class="pdfButton" for="pdfFile"><span class="symbol document" aria-hidden="true"></span><span class="pdfText"><strong id="pdfLabel">选择 PDF 文稿</strong><small id="pdfHint">导入节目后可添加</small></span><span class="symbol plus" aria-hidden="true"></span>
+          <input id="pdfFile" type="file" accept="application/pdf,.pdf" aria-label="选择 PDF 文稿" disabled>
+        </label>
+      </div>
+    </details>
+    <p id="syncStatus" class="status" role="status" hidden></p>
+  </aside>
+  <section id="reader" class="reader" aria-labelledby="readingTitle">
+    <header class="readerHeading">
+      <div class="readerName"><h2 id="readingTitle">精听</h2><p id="cue" hidden></p></div>
+      <div class="segmented" role="group" aria-label="文稿视图" id="viewModes" hidden>
+        <button id="focusView" type="button" aria-pressed="true">定屏</button><button id="fullView" type="button" aria-pressed="false">全文</button>
+      </div>
+    </header>
+    <div class="readingArea is-empty" id="readingArea" role="region" aria-labelledby="readingTitle">
+      <div class="emptyArt" aria-hidden="true"></div>
+      <div class="emptyContent"><h3>开始精听</h3><p>导入播客链接，再添加这期的 PDF 文稿。</p></div>
+    </div>
+    <div class="readerFoot" id="readerFoot" hidden>
+      <button id="bilingual" class="toolButton language" type="button" aria-pressed="true" hidden><span class="symbol" aria-hidden="true">文</span><span>双语</span></button>
+      <button id="locate" class="toolButton" type="button" hidden>定位本句</button>
+      <button id="translate" class="toolButton" type="button" hidden>生成译文</button>
+      <button id="align" class="toolButton" type="button" hidden>自动对齐</button>
+      <button id="cueTiming" class="toolButton" type="button" hidden>校准本句</button>
+    </div>
+    <div class="messages">
+      <p id="status" class="status" role="status"></p>
+      <p id="translationStatus" class="status" role="status"></p>
+      <p id="alignmentStatus" class="status" role="status"></p>
+    </div>
+    <p role="status" class="visuallyHidden"><span id="cueAnnouncePosition"></span><span id="cueAnnounceText" lang="en"></span></p>
   </section>
 </main>
 <footer id="playerBar" class="player" aria-label="精听播放器">
+  <div class="now">
+    <div class="nowIcon" aria-hidden="true"><span class="mark"><i></i><i></i><i></i><i></i></span></div>
+    <div class="nowText"><strong id="nowTitle">播客播放器</strong><span id="nowChannel">导入节目后播放</span></div>
+  </div>
   <div class="seekRow"><time id="elapsed">0:00</time><input id="seek" type="range" min="0" max="1" value="0" step=".05" aria-label="播放位置" disabled><time id="duration">–:––</time></div>
   <div class="transport">
-    <button id="speed" class="control speed" aria-label="播放速度" disabled>1×</button>
-    <button id="previous" class="control" aria-label="上一句" disabled><span aria-hidden="true">❘◀</span></button>
-    <button id="play" class="control play" aria-label="播放" disabled><span aria-hidden="true">▶</span></button>
-    <button id="next" class="control" aria-label="下一句" disabled><span aria-hidden="true">▶❘</span></button>
-    <button id="repeat" class="control repeat" aria-label="本句复读" aria-pressed="false" disabled><span aria-hidden="true">↻</span></button>
+    <button id="speed" class="control speed" type="button" aria-label="播放速度" disabled>1×</button>
+    <button id="previous" class="control" type="button" aria-label="上一句" title="上一句 (←)" disabled><span class="symbol skip back" aria-hidden="true"></span></button>
+    <button id="play" class="control play" type="button" aria-label="播放" title="播放或暂停 (空格)" disabled><span class="symbol playGlyph" aria-hidden="true"></span></button>
+    <button id="next" class="control" type="button" aria-label="下一句" title="下一句 (→)" disabled><span class="symbol skip" aria-hidden="true"></span></button>
+    <button id="repeat" class="control repeat" type="button" aria-label="本句复读" title="本句复读" aria-pressed="false" disabled><span class="symbol repeatGlyph" aria-hidden="true">↻</span></button>
   </div>
 </footer>
-<dialog id="sheet"><div class="sheetHead"><h2 id="sheetTitle"></h2><button id="dismiss" class="utility" aria-label="关闭">×</button></div><div id="sheetBody"></div></dialog>
+<dialog id="sheet" aria-labelledby="sheetTitle"><div class="sheetHead"><h2 id="sheetTitle"></h2><button id="dismiss" class="utility" type="button" aria-label="关闭">×</button></div><div id="sheetBody"></div></dialog>
 <audio id="audio" preload="none"></audio>
 <script type="module" src="./listen.js"></script>
 </body>
