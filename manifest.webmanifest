@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "English Focus · 播客精听",
+  "short_name": "English Focus",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f5f0",
+  "theme_color": "#f6f5f0",
+  "icons": [
+    {"src":"icon-192.png","type":"image/png","sizes":"192x192","purpose":"any maskable"},
+    {"src":"icon-512.png","type":"image/png","sizes":"512x512","purpose":"any maskable"}
+  ],
+  "share_target":{"action":"./","method":"GET","params":{"url":"url","text":"text"}}
+}
+

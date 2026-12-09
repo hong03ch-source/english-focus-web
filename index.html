@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f5f0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="stylesheet" href="./listen.css">
+<title>English Focus · 播客精听</title>
+</head>
+<body>
+<header class="top"><a class="brand" href="./" aria-label="English Focus"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>English Focus</a><button id="update" class="utility">检查更新</button></header>
+<main>
+  <section class="setup" aria-labelledby="title">
+    <p class="eyebrow" id="channel">英语播客</p>
+    <h1 id="title">播客精听</h1>
+    <form id="importForm" class="import">
+      <label for="podcastUrl">播客链接</label>
+      <div class="linkRow"><input id="podcastUrl" type="url" inputmode="url" placeholder="粘贴播客单集、RSS 或音频链接"><button class="primary" id="resolve">导入</button></div>
+    </form>
+    <label class="pdfButton" for="pdfFile"><span class="pdfIcon" aria-hidden="true">▤</span><span id="pdfLabel">导入 PDF 文稿</span><span class="plus" aria-hidden="true">＋</span>
+      <input id="pdfFile" type="file" accept="application/pdf,.pdf">
+    </label>
+    <p id="status" class="status" role="status"></p>
+  </section>
+  <section id="reader" class="reader" aria-labelledby="readingTitle">
+    <header class="readerHeading"><div><h2 id="readingTitle">文稿</h2><p id="cue">导入节目后开始精听</p></div><div class="segmented" aria-label="文稿视图">
+      <button id="focusView" aria-pressed="true">定屏</button><button id="fullView" aria-pressed="false">全文</button>
+    </div></header>
+    <div class="readingArea" id="readingArea"><p class="empty">粘贴播客链接，导入 PDF 文稿。</p></div>
+    <div class="readerFoot"><button id="cueTiming" hidden>校准本句</button></div>
+  </section>
+</main>
+<footer id="playerBar" class="player" aria-label="精听播放器">
+  <div class="seekRow"><time id="elapsed">0:00</time><input id="seek" type="range" min="0" max="1" value="0" step=".05" aria-label="播放位置" disabled><time id="duration">–:––</time></div>
+  <div class="transport">
+    <button id="speed" class="control speed" aria-label="播放速度" disabled>1×</button>
+    <button id="previous" class="control" aria-label="上一句" disabled><span aria-hidden="true">❘◀</span></button>
+    <button id="play" class="control play" aria-label="播放" disabled><span aria-hidden="true">▶</span></button>
+    <button id="next" class="control" aria-label="下一句" disabled><span aria-hidden="true">▶❘</span></button>
+    <button id="repeat" class="control repeat" aria-label="本句复读" aria-pressed="false" disabled><span aria-hidden="true">↻</span></button>
+  </div>
+</footer>
+<dialog id="sheet"><div class="sheetHead"><h2 id="sheetTitle"></h2><button id="dismiss" class="utility" aria-label="关闭">×</button></div><div id="sheetBody"></div></dialog>
+<audio id="audio" preload="none"></audio>
+<script type="module" src="./listen.js"></script>
+</body>
+</html>
