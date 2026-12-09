@@ -31,7 +31,14 @@
       <button id="focusView" aria-pressed="true">定屏</button><button id="fullView" aria-pressed="false">全文</button>
     </div></header>
     <div class="readingArea" id="readingArea"><p class="empty">粘贴播客链接，导入 PDF 文稿。</p></div>
-    <div class="readerFoot"><button id="cueTiming" hidden>校准本句</button></div>
+    <div class="readerFoot">
+      <button id="bilingual" aria-pressed="true" hidden>双语</button>
+      <button id="translate" hidden>生成译文</button>
+      <button id="align" hidden>自动对齐</button>
+      <button id="cueTiming" hidden>校准本句</button>
+    </div>
+    <p id="translationStatus" class="status" role="status"></p>
+    <p id="alignmentStatus" class="status" role="status"></p>
   </section>
 </main>
 <footer id="playerBar" class="player" aria-label="精听播放器">

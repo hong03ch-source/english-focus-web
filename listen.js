@@ -1,4 +1,4 @@
-import {Player,get,put,putAll,parseTranscript} from './engine.js';
+import {Player,get,put,putAll,parseTranscript,alignTranscript} from './engine.js';
 import {checkedTiming,mergeImportedTranscript} from './listen-data.js';
 import {PODCAST_API,PRIVATE_STUDY_HOST} from './runtime.js';
 
@@ -25,6 +25,7 @@ function canImport(id){return typeof id==='string'&&id.length<=2040&&!['__proto_
 let library={},prefs={},episode,lane=-1,view='focus',resumeReady=false;
 let cloud,source,objectUrl,operation=0,lastWrite=0,seekChanged=false,fileRequest=0;
 let pdfDraft=null,updateRegistration,updateInProgress=false;
+let translationJob,alignmentJob;
 const TEA_GUID='urn:bbc:podcast:p0pq6mng';
 const TEA_AUDIO='https://downloads.bbc.co.uk/learningenglish/realeasyenglish/261127_REE_tea_download.mp3';
 
@@ -76,18 +77,37 @@ function transport(){
   $('seek').disabled=!(Number.isFinite(audio.duration)&&audio.duration>0);
   text('speed',(prefs.rate||1)+'×');
 }
-function paintSelection(){
+function showTranslation(element,line){
+  element.textContent=line.zh||'';
+  element.hidden=prefs.bilingual===false||!line.zh;
+}
+function paintTranslationControls(){
+  const lines=episode?.lines||[];
+  const active=!!translationJob&&translationJob.target===episode;
+  $('bilingual').hidden=!lines.length;
+  $('bilingual').setAttribute('aria-pressed',String(prefs.bilingual!==false));
+  $('translate').hidden=!lines.some(line=>!line.zh)&&!active;
+  $('translate').disabled=active||!!alignmentJob;
+  text('translate',active?'翻译中…':lines.some(line=>line.zh)?'继续翻译':'生成译文');
+  $('align').hidden=!source||!lines.some(line=>!validCue(line));
+  $('align').disabled=active||!!alignmentJob;
+  text('align',alignmentJob?'对齐中…':'自动对齐');
+}
+function paintSelection(resetScroll=true){
   const lines=episode?.lines||[];
   const line=lines[lane];
   if(!line)return transport();
-  const info=[(lane+1)+' / '+lines.length,validCue(line)?clock(line.start):'待对齐',line.speaker].filter(Boolean);
+  const info=[(lane+1)+' / '+lines.length,validCue(line)?clock(line.start):'待对齐',line.speaker,
+    validCue(line)&&line.confidence==='low'?'需核对':''].filter(Boolean);
   text('cue',info.join('  ·  '));
   const original=$('original');
   if(original&&original.textContent!==line.text)original.textContent=line.text;
+  const translated=$('translated');
+  if(translated)showTranslation(translated,line);
   if(view==='full'){
     panel.querySelector('[aria-current=true]')?.removeAttribute('aria-current');
     panel.querySelector('[data-cue="'+lane+'"]')?.setAttribute('aria-current','true');
-  }else panel.scrollTop=0;
+  }else if(resetScroll)panel.scrollTop=0;
   $('cueTiming').hidden=false;
   transport();
 }
@@ -98,6 +118,7 @@ function paintReader(){
   $('focusView').setAttribute('aria-pressed',String(view==='focus'));
   $('fullView').setAttribute('aria-pressed',String(view==='full'));
   $('cueTiming').hidden=!lines.length;
+  paintTranslationControls();
   panel.replaceChildren();
   if(!lines.length){
     const p=document.createElement('p');
@@ -113,7 +134,11 @@ function paintReader(){
     p.id='original';
     p.className='original';
     p.lang='en';
-    panel.append(p);
+    const translated=document.createElement('p');
+    translated.id='translated';
+    translated.className='translation';
+    translated.lang='zh-CN';
+    panel.append(p,translated);
   }else{
     const fragment=document.createDocumentFragment();
     for(const [i,line] of lines.entries()){
@@ -123,12 +148,148 @@ function paintReader(){
       button.dataset.cue=i;
       const meta=document.createElement('small');
       meta.textContent=[i+1,validCue(line)?clock(line.start):'待对齐',line.speaker].filter(Boolean).join('  ·  ');
-      button.append(meta,document.createTextNode(line.text));
+      const original=document.createElement('span');
+      original.lang='en';
+      original.textContent=line.text;
+      const translated=document.createElement('span');
+      translated.lang='zh-CN';
+      translated.className='translation';
+      showTranslation(translated,line);
+      button.append(meta,original,translated);
       fragment.append(button);
     }
     panel.append(fragment);
   }
   paintSelection();
+}
+
+$('bilingual').onclick=()=>{
+  prefs.bilingual=prefs.bilingual===false;
+  paintReader();
+  void persist();
+};
+$('translate').onclick=()=>translateEpisode(episode);
+$('align').onclick=()=>alignEpisode(episode);
+
+function stopTranslation(){
+  translationJob?.worker.terminate();
+  translationJob=null;
+  text('translationStatus','');
+}
+function translateEpisode(target){
+  if(!target?.lines?.some(line=>!line.zh)||translationJob?.target===target||alignmentJob)return;
+  stopTranslation();
+  const lines=target.lines;
+  const pending=lines.slice(Math.max(0,lane)).concat(lines.slice(0,Math.max(0,lane))).filter(line=>!line.zh);
+  const current=()=>translationJob?.target===target&&episode===target&&target.lines===lines;
+  let worker;
+  try{worker=new Worker('./translate-worker.js',{type:'module'});}
+  catch{text('translationStatus','此浏览器暂时无法启动设备内翻译。');return;}
+  translationJob={target,worker};
+  paintTranslationControls();
+  text('translationStatus','正在准备设备内翻译。首次需要下载翻译资源。');
+  let batch=[];
+  let done=lines.length-pending.length;
+  let downloaded=-1;
+  const fail=()=>{
+    if(!current())return;
+    stopTranslation();
+    paintTranslationControls();
+    text('translationStatus','翻译暂未完成。请联网后点「'+(done?'继续翻译':'生成译文')+'」重试。');
+  };
+  const next=()=>{
+    batch=pending.splice(0,3);
+    if(batch.length)return worker.postMessage(batch.map(line=>line.text));
+    stopTranslation();
+    paintTranslationControls();
+    text('translationStatus',done===lines.length?'中英译文已保存。':'已翻译 '+done+' / '+lines.length+' 句，可继续翻译其余句子。');
+  };
+  worker.onerror=fail;
+  worker.onmessage=async({data})=>{
+    if(!current())return;
+    if(data.type==='download'){
+      if(data.megabytes!==downloaded){
+        downloaded=data.megabytes;
+        text('translationStatus','正在下载翻译模型 · '+downloaded+' MB');
+      }
+      return;
+    }
+    if(data.type!=='result'||data.lines.length!==batch.length)return fail();
+    for(const [index,line] of batch.entries()){
+      const zh=data.lines[index]?.trim();
+      if(!zh||!/[\p{Script=Han}]/u.test(zh)||line.zh)continue;
+      Object.assign(line,{zh,zhSource:'machine'});
+      done++;
+      if(view==='full'){
+        const translated=panel.querySelector('[data-cue="'+lines.indexOf(line)+'"] .translation');
+        if(translated)showTranslation(translated,line);
+      }
+    }
+    paintSelection(false);
+    text('translationStatus','已翻译 '+done+' / '+lines.length+' 句');
+    await persist();
+    if(current())next();
+  };
+  next();
+}
+
+function stopAlignment(){
+  alignmentJob?.abort.abort();
+  alignmentJob?.worker?.terminate();
+  alignmentJob=null;
+  text('alignmentStatus','');
+}
+async function alignEpisode(target){
+  if(!target?.lines?.length||!source||translationJob||alignmentJob)return;
+  const lines=target.lines;
+  const job={target,abort:new AbortController(),worker:null};
+  alignmentJob=job;
+  const current=()=>alignmentJob===job&&episode===target&&target.lines===lines;
+  const finish=message=>{
+    if(!current())return;
+    stopAlignment();
+    paintTranslationControls();
+    text('alignmentStatus',message);
+  };
+  paintTranslationControls();
+  text('alignmentStatus','正在读取音频以匹配时间轴…');
+  try{
+    const {podcastSamples}=await import('./podcast-audio.js');
+    const samples=await podcastSamples(source,audio.duration||target.duration,job.abort.signal);
+    if(!current())return;
+    job.worker=new Worker('./translate-worker.js',{type:'module'});
+    job.worker.onerror=()=>finish('Whisper 暂时无法启动，请稍后重试。');
+    job.worker.onmessage=async({data})=>{
+      if(!current())return;
+      if(data.type==='download'){
+        text('alignmentStatus','正在下载 Whisper 模型 · '+data.megabytes+' MB');
+      }else if(data.type==='transcribing'){
+        text('alignmentStatus','Whisper 正在匹配音频，可继续收听。');
+      }else if(data.type==='aligned'){
+        try{
+          const matches=alignTranscript(lines,[{words:data.words}]);
+          let aligned=0;
+          for(const [index,match] of matches.entries()){
+            if(validCue(lines[index])||!validCue(match))continue;
+            Object.assign(lines[index],{start:match.start,end:match.end,confidence:match.confidence});
+            aligned++;
+          }
+          player.lines=lines;
+          await persist();
+          if(!current())return;
+          const remaining=lines.filter(line=>!validCue(line)).length;
+          paintReader();
+          finish(aligned?'已对齐 '+aligned+' 句。'+(remaining?'还有 '+remaining+' 句可手动校准。':''):'本次没有匹配到可用时间轴，可手动校准。');
+        }catch{finish('无法匹配这份文稿，请确认它与当前音频属于同一期。');}
+      }else{
+        finish('自动对齐暂未完成，请联网后重试。');
+      }
+    };
+    text('alignmentStatus','正在准备设备内 Whisper。');
+    job.worker.postMessage({samples},[samples.buffer]);
+  }catch(error){
+    if(current())finish(error.message);
+  }
 }
 
 let opening=0;
@@ -138,6 +299,8 @@ async function selectEpisode(item){
   resumeReady=false;
   player.pause();
   if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}
+  if(translationJob?.target!==item)stopTranslation();
+  if(alignmentJob?.target!==item)stopAlignment();
   episode=item||null;
   source='';
   if(!episode){transport();paintReader();return;}
@@ -234,6 +397,14 @@ async function episodesFrom(url){
   if(url.hostname==='podcasts.apple.com'&&url.searchParams.get('i')==='1000804352799'&&/\/id1742967932\/?$/.test(url.pathname)){
     return [{id:'bbc-tea',title:'Talking about tea',show:'BBC Learning English',audio:TEA_AUDIO,guid:TEA_GUID}];
   }
+  if(url.hostname!=='podcasts.apple.com'&&location.hostname!==PRIVATE_STUDY_HOST){
+    try{
+      const {readPublicFeed}=await import('./feed.js');
+      return await readPublicFeed(url);
+    }catch{
+      // Sources that limit browsers may still be available through the fixed resolver.
+    }
+  }
   const response=await fetch(PODCAST_API,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:url.href}),
     signal:AbortSignal.timeout(20000),credentials:'same-origin'
@@ -300,6 +471,8 @@ $('pdfFile').onchange=async event=>{
     text('pdfExample',lines[0].text);
     $('confirmPdf').onclick=async()=>{
       if(pdfDraft?.target!==episode)return;
+      stopTranslation();
+      stopAlignment();
       if(audio.readyState)checkpoint(audio.currentTime,true);
       target.lines=mergeImportedTranscript(target.lines||[],pdfDraft.lines);
       target.pdfName=pdfDraft.name;
@@ -309,6 +482,7 @@ $('pdfFile').onchange=async event=>{
       $('sheet').close();
       const count=target.lines.filter(validCue).length;
       report('已导入 '+target.lines.length+' 句。'+(count<target.lines.length?'没有时间轴的句子可逐句校准。':''));
+      translateEpisode(target);
     };
     report('');
   }catch(error){if(request===fileRequest&&episode===target)report(error.message);}
@@ -389,9 +563,15 @@ const boot=Promise.all([get('library'),get('prefs')]).then(async ([localLibrary,
   if(privateSite){
     // Local playback is interactive before the authenticated refresh starts.
     const originalOperation=operation;
-    const hydrate=()=>{if(audio.paused&&!$('sheet').open){const item=library[prefs.last]||Object.values(library)[0];if(item&&item!==episode)void selectEpisode(item)}};
+    const allowPull=()=>audio.paused&&!translationJob&&!alignmentJob&&!$('sheet').open;
+    const hydrate=()=>{
+      view=prefs.readingView==='full'?'full':'focus';
+      const item=library[prefs.last]||Object.values(library)[0];
+      if(item&&item!==episode)void selectEpisode(item);
+      else paintReader();
+    };
     const {openCloud}=await import('./cloud.js');
-    cloud=await openCloud({library,prefs,get,put,putAll,report(){},onHydrate:hydrate});
+    cloud=await openCloud({library,prefs,get,put,putAll,report(){},onHydrate:hydrate,allowPull});
     cloud?.start();
     if(operation===originalOperation)hydrate();
   }

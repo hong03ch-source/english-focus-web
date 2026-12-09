@@ -34,7 +34,9 @@ export function mergeImportedTranscript(previous,incoming){
     }else if(old.start!==line.start||old.end!==line.end){
       updated.confidence=line.confidence;
     }
-    if(old.zhSource==='manual'||old.zhSource==='reviewed')Object.assign(updated,{zh:old.zh,zhSource:old.zhSource});
+    if(old.zh&&(!line.zh||old.zhSource==='manual'||old.zhSource==='reviewed')){
+      Object.assign(updated,{zh:old.zh,zhSource:old.zhSource});
+    }
     return updated;
   });
 }
