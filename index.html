@@ -25,7 +25,7 @@
 <main id="workspace" data-stage="start">
   <aside class="setup" aria-labelledby="title">
     <div class="episodeHeader">
-      <div class="episodeArt" aria-hidden="true"><img id="episodeCover" alt="" loading="lazy" hidden><span class="artFallback"><i></i><i></i><i></i><i></i><i></i></span></div>
+      <div class="episodeArt" aria-hidden="true"><img id="episodeCover" alt="" loading="lazy" hidden></div>
       <div class="episodeTitle">
         <p id="channel" class="eyebrow">播客精听</p>
         <h1 id="title">导入节目</h1>
@@ -76,7 +76,6 @@
     <div class="nowIcon" aria-hidden="true"><span class="mark"><i></i><i></i><i></i><i></i></span></div>
     <div class="nowText"><strong id="nowTitle">播客播放器</strong><span id="nowChannel">导入节目后播放</span></div>
   </div>
-  <div class="seekRow"><time id="elapsed">0:00</time><input id="seek" type="range" min="0" max="1" value="0" step=".05" aria-label="播放位置" disabled><time id="duration">–:––</time></div>
   <div class="transport">
     <button id="speed" class="control speed" type="button" aria-label="播放速度" disabled>1×</button>
     <button id="previous" class="control" type="button" aria-label="上一句" title="上一句 (←)" disabled><span class="symbol skip back" aria-hidden="true"></span></button>
@@ -84,6 +83,7 @@
     <button id="next" class="control" type="button" aria-label="下一句" title="下一句 (→)" disabled><span class="symbol skip" aria-hidden="true"></span></button>
     <button id="repeat" class="control repeat" type="button" aria-label="本句复读" title="本句复读" aria-pressed="false" disabled><span class="symbol repeatGlyph" aria-hidden="true">↻</span></button>
   </div>
+  <div class="seekRow"><time id="elapsed">0:00</time><input id="seek" type="range" min="0" max="1" value="0" step=".05" aria-label="播放位置" disabled><time id="duration">–:––</time></div>
 </footer>
 <dialog id="sheet" aria-labelledby="sheetTitle"><div class="sheetHead"><h2 id="sheetTitle"></h2><button id="dismiss" class="utility" type="button" aria-label="关闭">×</button></div><div id="sheetBody"></div></dialog>
 <audio id="audio" preload="none"></audio>

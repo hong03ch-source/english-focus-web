@@ -364,10 +364,10 @@ async function alignEpisode(target){
 }
 
 let opening=0;
-async function selectEpisode(item){
+async function selectEpisode(item,{saveOutgoing=true}={}){
   const attempt=++opening;
   // Disable the old audio callback before swapping episodes.
-  checkpoint(audio.currentTime,true);
+  if(saveOutgoing)checkpoint(audio.currentTime,true);
   seekChanged=false;
   resumeReady=false;
   player.pause();
@@ -741,8 +741,12 @@ const boot=Promise.all([get('library'),get('prefs')]).then(async ([localLibrary,
     const hydrate=()=>{
       view=prefs.readingView==='full'?'full':'focus';
       const item=library[prefs.last]||Object.values(library)[0];
-      if(item&&item!==episode)void selectEpisode(item);
-      else paintReader();
+      if(item&&item!==episode)void selectEpisode(item,{saveOutgoing:false});
+      else{
+        const rate=prefs.rate||1;
+        if(player.options.rate!==rate)player.configure({rate});
+        paintReader();
+      }
     };
     const {openCloud}=await import('./cloud.js');
     $('syncStatus').hidden=false;
