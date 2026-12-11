@@ -4,13 +4,21 @@ const mediaPath=/\.(?:mp3|m4a|aac|ogg|wav|opus)$/i;
 const MAX_FEED_BYTES=5*1024*1024;
 
 function urlFor(value,base){
+  if(!value)return null;
   try{
     const url=new URL(value,base);
     return url.protocol==='https:'&&!url.username&&!url.password?url:null;
   }catch{return null}
 }
 function feedField(node,name){
-  return [...node.children].find(child=>child.localName===name)?.textContent.trim()||'';
+  return [...(node?.children||[])].find(child=>child.localName===name)?.textContent.trim()||'';
+}
+function feedCover(node,base){
+  for(const image of [...node.children].filter(child=>child.localName==='image')){
+    const cover=urlFor(image.getAttribute('href')||feedField(image,'url'),base);
+    if(cover)return cover.href;
+  }
+  return urlFor(feedField(node,'logo')||feedField(node,'icon'),base)?.href||'';
 }
 export function parsePublicFeed(xml,base){
   if(/<!\s*(DOCTYPE|ENTITY)/i.test(xml))throw Error('不支持带外部声明的订阅源。');
@@ -18,6 +26,7 @@ export function parsePublicFeed(xml,base){
   if(doc.querySelector('parsererror'))throw Error('订阅源格式无效。');
   const root=doc.documentElement,channel=root.querySelector('channel')||root;
   const feedTitle=feedField(channel,'title');
+  const channelCover=feedCover(channel,base);
   const episodes=[];
   for(const entry of [...channel.children].filter(el=>['item','entry'].includes(el.localName))){
     const candidates=[...entry.children].filter(el=>el.localName==='enclosure'||el.localName==='link'&&el.getAttribute('rel')==='enclosure');
@@ -30,7 +39,7 @@ export function parsePublicFeed(xml,base){
     if(!track)continue;
     const guid=feedField(entry,'guid')||feedField(entry,'id')||track.href;
     const title=feedField(entry,'title')||'播客单集';
-    episodes.push({id:'feed:'+base+'#'+guid,guid,title,show:feedTitle,audio:track.href});
+    episodes.push({id:'feed:'+base+'#'+guid,guid,title,show:feedTitle,audio:track.href,cover:feedCover(entry,base)||channelCover});
     if(episodes.length>=120)break;
   }
   if(!episodes.length)throw Error('订阅源没有提供可播放的 HTTPS 音频。');

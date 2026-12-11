@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f4f4ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#f7f8f3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141a16" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -18,14 +18,13 @@
   <a class="brand" href="./" aria-label="English Focus"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>English Focus</span></a>
   <nav class="headerActions" aria-label="学习工作台">
     <button id="library" class="utility" type="button" hidden><span class="symbol stack" aria-hidden="true"></span><span>节目库</span></button>
-    <button id="immersion" class="utility" type="button" aria-pressed="false" hidden><span class="symbol expand" aria-hidden="true"></span><span id="immersionLabel">专注</span></button>
     <button id="update" class="utility" type="button"><span class="symbol refresh" aria-hidden="true">↻</span><span id="updateLabel">检查更新</span></button>
   </nav>
 </header>
 <main id="workspace" data-stage="start">
   <aside class="setup" aria-labelledby="title">
     <div class="episodeHeader">
-      <div class="episodeArt" aria-hidden="true"><img id="episodeCover" alt="" loading="lazy" hidden></div>
+      <div class="episodeArt podcastArt" aria-hidden="true" hidden><img id="episodeCover" alt="" loading="lazy"></div>
       <div class="episodeTitle">
         <p id="channel" class="eyebrow">播客精听</p>
         <h1 id="title">导入节目</h1>
@@ -48,16 +47,18 @@
   <section id="reader" class="reader" aria-labelledby="readingTitle">
     <header class="readerHeading">
       <div class="readerName"><h2 id="readingTitle">精听</h2><p id="cue" hidden></p></div>
+      <progress id="focusProgress" value="0" max="1" aria-label="文稿句子进度" hidden></progress>
       <div class="segmented" role="group" aria-label="文稿视图" id="viewModes" hidden>
         <button id="focusView" type="button" aria-pressed="true">定屏</button><button id="fullView" type="button" aria-pressed="false">全文</button>
       </div>
     </header>
     <div class="readingArea is-empty" id="readingArea" role="region" aria-labelledby="readingTitle">
-      <div class="emptyArt" aria-hidden="true"></div>
+      <div class="emptyArt podcastArt" aria-hidden="true" data-bbc><img alt="" src="./bbc-easy-english.png"></div>
       <div class="emptyContent"><h3>开始精听</h3><p>导入播客链接，再添加这期的 PDF 文稿。</p></div>
     </div>
     <div class="readerFoot" id="readerFoot" hidden>
       <button id="bilingual" class="toolButton language" type="button" aria-pressed="true" hidden><span class="symbol" aria-hidden="true">文</span><span>双语</span></button>
+      <button id="sentencePause" class="toolButton" type="button" aria-pressed="false" hidden>句末暂停</button>
       <button id="locate" class="toolButton" type="button" hidden>定位本句</button>
       <button id="translate" class="toolButton" type="button" hidden>生成译文</button>
       <button id="align" class="toolButton" type="button" hidden>自动对齐</button>
@@ -73,8 +74,9 @@
 </main>
 <footer id="playerBar" class="player" aria-label="精听播放器">
   <div class="now">
-    <div class="nowIcon" aria-hidden="true"><span class="mark"><i></i><i></i><i></i><i></i></span></div>
+    <div class="nowIcon" aria-hidden="true"><span class="nowArt podcastArt" hidden><img id="nowCover" alt=""></span><span class="mark"><i></i><i></i><i></i><i></i></span></div>
     <div class="nowText"><strong id="nowTitle">播客播放器</strong><span id="nowChannel">导入节目后播放</span></div>
+    <button id="immersion" class="utility" type="button" aria-label="专注模式" aria-pressed="false" hidden><span class="symbol expand" aria-hidden="true"></span><span id="immersionLabel">专注</span></button>
   </div>
   <div class="transport">
     <button id="speed" class="control speed" type="button" aria-label="播放速度" disabled>1×</button>

@@ -1,11 +1,11 @@
-const release = '2026.12.09-focus.5';
+const release = '2026.12.11-focus.6';
 const cacheName = 'english-focus-shell-' + release;
 const prefix = 'english-focus-shell-';
 const scope = self.registration.scope;
 const page = new URL('./index.html',scope).href;
 const start = new URL(scope).pathname;
 const core = ['index.html','listen.css','listen.js','engine.js','runtime.js','listen-data.js','feed.js',
-  'manifest.webmanifest','icon-192.png','icon-512.png','focus-cover.webp'];
+  'manifest.webmanifest','icon-192.png','icon-512.png','bbc-easy-english.png'];
 const optional = ['pdf-transcript.js','vendor/pdfjs/pdf.min.mjs','vendor/pdfjs/pdf.worker.min.mjs','translate-worker.js','podcast-audio.js'];
 const allowed = new Set(core.concat(optional).map(name=>new URL(name,scope).href));
 
