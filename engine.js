@@ -25,6 +25,17 @@ async function operation(mode, fn) {
   });
 }
 export const get = key => operation('readonly', s => s.get(key));
+export async function readStartup(includePairing){
+  const db=await openDatabase();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('items','readonly');
+    const store=tx.objectStore('items');
+    const library=store.get('library'),prefs=store.get('prefs');
+    const pairing=includePairing?store.get('device-resume-code'):null;
+    tx.oncomplete=()=>resolve([library.result,prefs.result,pairing?.result]);
+    tx.onabort=tx.onerror=()=>reject(tx.error||Error('Unable to open the study library.'));
+  });
+}
 export const put = (key, value) => operation('readwrite', s => s.put(value, key));
 export const remove = key => operation('readwrite', s => s.delete(key));
 export const putAll = entries => operation('readwrite', store => {

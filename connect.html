@@ -33,7 +33,10 @@ async function activateCurrentVersion() {
     await Promise.race([switched, deadline(2800)]);
   }
 }
-await Promise.race([activateCurrentVersion().catch(() => {}), deadline(8500)]);
+if (!link.startsWith('#resume=')) {
+  document.querySelector('[role=status]').textContent = '正在重新载入应用…';
+  await Promise.race([activateCurrentVersion().catch(() => {}), deadline(8500)]);
+}
 location.replace('./' + link);
 </script>
 </body>

@@ -1,4 +1,4 @@
-import {Player,get,put,putAll,saveWorkspace,parseTranscript,alignTranscript} from './engine.js';
+import {Player,get,put,putAll,readStartup,saveWorkspace,parseTranscript,alignTranscript} from './engine.js';
 import {checkedTiming,mergeImportedTranscript,reviewedLine,transcriptIssues} from './listen-data.js';
 import {sameValue} from './merge-sync.js';
 import {editSegments,prepareSegments,segmentTimeline} from './segments.js';
@@ -51,7 +51,7 @@ let library={},prefs={},episode,lane=-1,view='segment',resumeReady=false;
 let studySegments=[],segmentOwners=[],renderedSegment,finishedRange;
 let cloud,source,objectUrl,operation=0,lastWrite=0,seekChanged=false,fileRequest=0;
 let deviceSync,deviceCode='',deviceStatus='';
-let storedDeviceCode='';
+let storedDeviceCode='',restoringDevice=false;
 let pdfDraft=null,updateRegistration,updateInProgress=false,importing=false,readingPdf=false,readingAudio=false;
 let activeController=navigator.serviceWorker?.controller,updateInAnotherTab=false;
 let translationJob,alignmentJob;
@@ -530,13 +530,15 @@ function emptyReader(){
   content.className='emptyContent';
   const headline=document.createElement('h3');
   const canResume=!episode&&Boolean(RESUME_API);
-  headline.textContent=episode?'导入这期的文稿':canResume?'继续上次学习':'开始精听';
+  headline.textContent=episode?'导入这期的文稿':restoringDevice?'正在恢复续听':canResume?'继续上次学习':'开始精听';
   const hint=document.createElement('p');
-  hint.textContent=episode?'添加文稿后，可逐句查看原文和译文。':canResume?
+  hint.textContent=episode?'添加文稿后，可逐句查看原文和译文。':restoringDevice?
+    '正在读取上次的节目和播放位置…':canResume?
     '这台设备还没有节目。可以连接私密续听链接，或导入新节目。':'导入播客链接或音频，再添加这期的文稿。';
+  if(restoringDevice)hint.setAttribute('role','status');
   const actions=document.createElement('div');
   actions.className='sheetRow';
-  if(canResume){
+  if(canResume&&!restoringDevice){
     const restore=document.createElement('button');
     restore.type='button';
     restore.className='emptyAction';
@@ -568,7 +570,7 @@ function paintReader(){
   panel.classList.toggle('is-listen',blind);
   panel.classList.toggle('is-empty',!lines.length);
   panel.tabIndex=lines.length?0:-1;
-  $('workspace').dataset.stage=lines.length?'reading':episode?'audio':'start';
+  $('workspace').dataset.stage=lines.length?'reading':episode?'audio':restoringDevice?'restoring':'start';
   document.body.dataset.reading=display;
   $('readingControls').hidden=!lines.length;
   $('viewModes').hidden=!lines.length||isImmersed();
@@ -852,11 +854,18 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
   $('pdfFile').disabled=!episode;
   $('sources').open=!lines.length;
   if(!episode){audio.removeAttribute('src');audio.load();player.emit();paintReader();return;}
-  const stored=episode.local?await get('audio:'+episode.id).catch(()=>null):null;
+  const local=episode.local;
+  lane=resumeLane(lines,episode);
+  if(local){
+    audio.removeAttribute('src');
+    audio.load();
+    player.clearRange(false);
+    paintReader();
+  }
+  const stored=local?await get('audio:'+episode.id).catch(()=>null):null;
   if(attempt!==opening)return;
   source=stored?(objectUrl=URL.createObjectURL(stored)):webAudio(episode.audio);
   const position=episode.position||0;
-  lane=resumeLane(lines,episode);
   if(source){
     const repeats=episode.loop?.mode==='sentence'&&validCue(lines[lane]);
     player.load(source,lines,{position,rate:prefs.rate||1,preload:'none'});
@@ -874,8 +883,11 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
     player.emit();
     report(episode.local?'本机缺少这期的音频文件。重新选择原音频即可恢复播放。':'这期节目需要重新导入有效的音频链接。');
   }
-  paintReader();
-  if(readerView()==='full')locateCurrent();
+  if(local){paintTranslationControls();paintSelection(false);}
+  else{
+    paintReader();
+    if(readerView()==='full')locateCurrent();
+  }
   if(upgraded)void persist();
 }
 
@@ -886,8 +898,9 @@ function selectCue(index,play=false){
   paintSelection();
   text('cueAnnouncePosition','第 '+(index+1)+' 句。');
   text('cueAnnounceText',textMode()==='listen'?'':line.text);
-  if(!validCue(line)){
+  if(!source||!validCue(line)){
     void savePosition(currentPosition(),true,true);
+    if(!source)return;
     player.clearRange();
     player.pause();
     report(isImmersed()?'':'本句待对齐，可用「校准本句」标注起止时间。');
@@ -1848,7 +1861,7 @@ $('update').onclick=async()=>{
     $('update').disabled=true;
     updateFeedback('正在检查更新…');
     try{
-      updateRegistration??=await navigator.serviceWorker.getRegistration();
+      updateRegistration??=await navigator.serviceWorker.getRegistration()||await registerAppCache();
       if(!updateRegistration){updateFeedback('应用缓存尚未就绪，可稍后重试。');return;}
       if(await installUpdate())return;
       const job=await updateRegistration.update();
@@ -1867,7 +1880,8 @@ $('update').onclick=async()=>{
     finally{if(!updateInProgress)$('update').disabled=false;}
   }else if(!('serviceWorker'in navigator))location.reload();
 };
-if('serviceWorker'in navigator){
+const canCache='serviceWorker'in navigator;
+if(canCache){
   navigator.serviceWorker.addEventListener('controllerchange',()=>{
     if(updateInProgress){location.reload();return;}
     const controller=navigator.serviceWorker.controller;
@@ -1878,13 +1892,23 @@ if('serviceWorker'in navigator){
       updateFeedback('新版已下载，点「更新可用」即可切换。');
     }
   });
-  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(registration=>{
+}
+let registering;
+function registerAppCache(){
+  return registering??=navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(registration=>{
     updateRegistration=registration;
     if(registration.waiting&&navigator.serviceWorker.controller)showUpdate();
     registration.addEventListener('updatefound',()=>registration.installing?.addEventListener('statechange',()=>{
       if(registration.waiting&&navigator.serviceWorker.controller&&!updateInProgress)showUpdate();
     }));
-  }).catch(()=>{});
+    return registration;
+  }).catch(error=>{registering=null;throw error;});
+}
+function afterLaunchPaint(){
+  return new Promise(resolve=>{
+    if(document.hidden)setTimeout(resolve,0);
+    else requestAnimationFrame(()=>setTimeout(resolve,0));
+  });
 }
 function showUpdate(){
   text('updateLabel','更新可用');
@@ -2015,7 +2039,7 @@ function openDeviceSheet(trigger=document.activeElement){
 }
 
 const pairingEnabled=Boolean(RESUME_API&&!privateSite);
-const boot=Promise.all([get('library'),get('prefs'),pairingEnabled?get('device-resume-code').catch(()=>null):null]).then(async ([localLibrary,localPrefs,savedCode])=>{
+const boot=readStartup(pairingEnabled).then(async ([localLibrary,localPrefs,savedCode])=>{
   library=Object.assign(Object.create(null),localLibrary);
   prefs=localPrefs||{};
   storedDeviceCode=savedCode||'';
@@ -2027,11 +2051,9 @@ const boot=Promise.all([get('library'),get('prefs'),pairingEnabled?get('device-r
     prefs.teaFocus={enabled:prefs.immersive,at:prefs.lastAt||initial.positionAt||1};
     void persist();
   }
-  if(initial||!pairingEnabled||prefs.removedEpisodes?.[RESUME_EPISODE]||(!storedDeviceCode&&!location.hash.startsWith('#resume=')))await selectEpisode(initial);
-  else{
-    $('startupStatus').dataset.reported='';
-    text('startupStatus','正在从加密续听恢复节目和进度…');
-  }
+  restoringDevice=Boolean(!initial&&pairingEnabled&&!prefs.removedEpisodes?.[RESUME_EPISODE]&&
+    (storedDeviceCode||location.hash.startsWith('#resume=')));
+  await selectEpisode(initial);
   const url=new URLSearchParams(location.search).get('url')||new URLSearchParams(location.search).get('text');
   if(url)$('podcastUrl').value=url;
   if(privateSite){
@@ -2060,7 +2082,9 @@ const boot=Promise.all([get('library'),get('prefs'),pairingEnabled?get('device-r
   text('startupStatus','暂时无法读取本机学习记录，请重新载入应用。');
   report('浏览器存储暂不可用。请关闭隐私浏览后重试。');
 });
-if(pairingEnabled)void boot.then(async()=>{
+const launchPainted=boot.then(afterLaunchPaint);
+if(canCache)void launchPainted.then(registerAppCache).catch(()=>{});
+if(pairingEnabled)void launchPainted.then(async()=>{
   if(libraryState!=='ready')return;
   const fragment=location.hash;
   const saved=storedDeviceCode;
@@ -2079,10 +2103,11 @@ if(pairingEnabled)void boot.then(async()=>{
     }
   }catch{showDeviceStatus('暂时无法连接续听服务。');}
   finally{
-    if(!episode&&$('workspace').dataset.stage==='opening'){
-      await selectEpisode();
+    const wasRestoring=restoringDevice;
+    restoringDevice=false;
+    if(!episode&&wasRestoring){
+      paintReader();
       if(deviceStatus==='续听已同步')showDeviceStatus('续听已连接，暂时没有可恢复的节目。');
     }
   }
 });
-void boot;
