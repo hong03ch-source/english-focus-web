@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f7f8f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#f5f6f0" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141a16" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -17,7 +17,8 @@
 <header class="top">
   <a class="brand" href="./" aria-label="English Focus"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>English Focus</span></a>
   <nav class="headerActions" aria-label="学习工作台">
-    <button id="update" class="utility" type="button"><span class="symbol refresh" aria-hidden="true">↻</span><span id="updateLabel">检查更新</span></button>
+    <button id="update" class="utility" type="button" aria-describedby="updateStatus"><span class="symbol refresh" aria-hidden="true">↻</span><span id="updateLabel">检查更新</span></button>
+    <p id="updateStatus" class="status" role="status"></p>
   </nav>
 </header>
 <main id="workspace" data-stage="start">
@@ -32,13 +33,17 @@
     <details id="sources" open>
       <summary><span id="sourceLabel">节目与文稿</span><span id="sourceDescription"></span><span class="symbol chevron" aria-hidden="true"></span></summary>
       <div class="sourceBody">
-        <form id="importForm" class="import">
+        <form id="importForm" class="import" novalidate>
           <label for="podcastUrl">播客链接</label>
-          <div class="linkRow"><input id="podcastUrl" type="url" inputmode="url" enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Apple Podcasts、RSS 或音频链接"><button type="submit" class="primary" id="resolve">导入</button></div>
+          <div class="linkRow"><input id="podcastUrl" type="url" inputmode="url" enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Apple Podcasts、RSS 或音频链接" aria-describedby="importStatus"><button type="submit" class="primary" id="resolve">导入</button></div>
+          <p id="importStatus" class="status sourceStatus" role="status"></p>
         </form>
-        <label class="pdfButton" for="pdfFile"><span class="symbol document" aria-hidden="true"></span><span class="pdfText"><strong id="pdfLabel">选择 PDF 文稿</strong><small id="pdfHint">导入节目后可添加</small></span><span class="symbol plus" aria-hidden="true"></span>
-          <input id="pdfFile" type="file" accept="application/pdf,.pdf" aria-label="选择 PDF 文稿" disabled>
-        </label>
+        <div>
+          <label class="pdfButton" for="pdfFile"><span class="symbol document" aria-hidden="true"></span><span class="pdfText"><strong id="pdfLabel">选择 PDF 文稿</strong><small id="pdfHint">导入节目后可添加</small></span><span class="symbol plus" aria-hidden="true"></span>
+            <input id="pdfFile" type="file" accept="application/pdf,.pdf" aria-label="选择 PDF 文稿" aria-describedby="pdfHint pdfStatus" disabled>
+          </label>
+          <p id="pdfStatus" class="status sourceStatus" role="status"></p>
+        </div>
       </div>
     </details>
     <p id="syncStatus" class="status" role="status" hidden></p>
@@ -82,7 +87,7 @@
     <button id="immersion" class="utility" type="button" aria-label="专注模式" aria-pressed="false"><span class="symbol expand" aria-hidden="true"></span><span id="immersionLabel">专注模式</span></button>
   </div>
   <div class="transport">
-    <button id="speed" class="control speed" type="button" aria-label="播放速度" disabled>1×</button>
+    <button id="speed" class="control speed" type="button" aria-label="播放速度，1 倍" aria-haspopup="dialog" disabled>1×</button>
     <button id="previous" class="control" type="button" aria-label="上一句" title="上一句 (←)" disabled><span class="symbol skip back" aria-hidden="true"></span></button>
     <button id="play" class="control play" type="button" aria-label="播放" title="播放或暂停 (空格)" disabled><span class="symbol playGlyph" aria-hidden="true"></span></button>
     <button id="next" class="control" type="button" aria-label="下一句" title="下一句 (→)" disabled><span class="symbol skip" aria-hidden="true"></span></button>
@@ -90,7 +95,7 @@
   </div>
   <div class="seekRow"><time id="elapsed">0:00</time><input id="seek" type="range" min="0" max="1" value="0" step=".05" aria-label="播放位置" disabled><time id="duration">–:––</time></div>
 </footer>
-<dialog id="sheet" aria-labelledby="sheetTitle"><div class="sheetHead"><h2 id="sheetTitle"></h2><button id="dismiss" class="utility" type="button" aria-label="关闭">×</button></div><div id="sheetBody"></div></dialog>
+<dialog id="sheet" aria-labelledby="sheetTitle"><div class="sheetHead"><h2 id="sheetTitle" tabindex="-1" autofocus></h2><button id="dismiss" class="utility" type="button" aria-label="关闭">×</button></div><div id="sheetBody"></div></dialog>
 <audio id="audio" preload="none"></audio>
 <script type="module" src="./listen.js"></script>
 </body>
