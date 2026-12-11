@@ -252,30 +252,36 @@ sheet.addEventListener('close',()=>{
   sheetTrigger=null;
 });
 
+let transportKey;
 function transport(){
   const lines=episode?.lines||[];
   const line=lines[lane];
   const bySegment=inSegmentView();
   const at=bySegment?segmentOwners[lane]:lane;
   const count=bySegment?studySegments.length:lines.length;
-  const repeating=bySegment?Boolean(player.range?.loop&&sameRange(unitRange(),player.range)):
+  const range=unitRange(),timed=Boolean(validCue(line));
+  const repeating=bySegment?Boolean(player.range?.loop&&sameRange(range,player.range)):
     player.options.mode==='sentence'&&!player.range;
+  const canSeek=Boolean(source&&(audio.duration>0&&Number.isFinite(audio.duration)||episode?.duration>0));
+  const rate=prefs.rate||1;
+  const key=[Boolean(source),bySegment,at,count,Boolean(range),timed,repeating,player.options.pauseAtEnd,canSeek,rate].join('|');
+  if(key===transportKey)return;
+  transportKey=key;
   const label=bySegment?'段':'句';
   disable('play',!source);
   disable('speed',!source);
   disable('previous',!count||at==null||at<=0);
   disable('next',!count||at==null||at>=count-1);
-  disable('repeat',!source||!unitRange());
-  disable('playUnit',!source||!unitRange());
+  disable('repeat',!source||!range);
+  disable('playUnit',!source||!range);
   for(const [id,value] of [['previous','上一'+label],['next','下一'+label],['repeat','本'+label+'循环']]){
     attribute($(id),'aria-label',value);
     attribute($(id),'title',value+(id==='repeat'?' (R)':id==='previous'?' (←)':' (→)'));
   }
   attribute($('repeat'),'aria-pressed',String(repeating));
-  disable('sentencePause',!source||!validCue(line)||repeating);
+  disable('sentencePause',!source||!timed||repeating);
   attribute($('sentencePause'),'aria-pressed',String(player.options.pauseAtEnd&&!repeating));
-  disable('seek',!source||!(audio.duration>0&&Number.isFinite(audio.duration)||episode?.duration>0));
-  const rate=prefs.rate||1;
+  disable('seek',!canSeek);
   text('speed',rate+'×');
   attribute($('speed'),'aria-label','播放速度，'+rate+' 倍');
 }
@@ -359,7 +365,7 @@ function measureLayout(){
   const clearance=Math.ceil(innerHeight-dock.getBoundingClientRect().top);
   const head=readerHeading.offsetHeight,foot=$('readerFoot').offsetHeight,meter=$('unitMeter').offsetHeight;
   const compact=matchMedia('(orientation: landscape) and (max-height: 510px)').matches;
-  const height=(compact?Math.max(head,foot)+16:head+foot+31)+meter;
+  const height=(compact?Math.max(head,foot)+22:head+foot+39)+meter;
   for(const [name,value] of [['--player-clearance',clearance+'px'],['--measured-reader-clearance',height+'px']]){
     const style=document.body.style;
     if(style.getPropertyValue(name)!==value)style.setProperty(name,value);
@@ -438,9 +444,11 @@ function paintCueInfo(position){
   if(!line)return;
   const segment=inSegmentView()?currentSegment():null;
   const blind=textMode()==='listen';
+  const review=!blind&&line.confidence==='low';
   const info=[segment?'第 '+(segmentOwners[lane]+1)+' / '+studySegments.length+' 段':(lane+1)+' / '+lines.length,
     segment?clock(position):validCue(line)?clock(line.start):'待对齐',blind?'':line.speaker,
-    segment&&!segment.range?'待对齐':!blind&&line.confidence==='low'?'需核对':''].filter(Boolean);
+    segment&&!segment.range?'待对齐':review?'需核对':''].filter(Boolean);
+  $('cue').toggleAttribute('data-review',review);
   text('cue',info.join('  ·  '));
 }
 function paintSelection(resetScroll=true){
@@ -455,7 +463,6 @@ function paintSelection(resetScroll=true){
   if(originalChanged){
     original.textContent=line.text;
     original.parentElement.toggleAttribute('data-long',line.text.length>116);
-    panel.dataset.length=line.text.length<=115?'short':'long';
   }
   const translated=$('translated');
   const translationChanged=translated&&showTranslation(translated,line);
@@ -485,11 +492,13 @@ function followCurrent(){
   if(audio.paused||readerView()!=='full'||textMode()==='listen')return;
   const row=panel.querySelector('[aria-current=true]');
   if(!row)return;
-  const top=row.offsetTop, bottom=top+row.offsetHeight;
-  if(top<panel.scrollTop||bottom>panel.scrollTop+panel.clientHeight){
-    panel.scrollTo({top:Math.max(0,top-(panel.clientHeight-row.offsetHeight)/2),
-      behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
-  }
+  const top=row.offsetTop,bottom=top+row.offsetHeight;
+  const current=panel.scrollTop,height=panel.clientHeight,inset=10;
+  let next=current;
+  if(row.offsetHeight+2*inset>=height||top<current+inset)next=top-inset;
+  else if(bottom>current+height-inset)next=bottom-height+inset;
+  if(Math.abs(next-current)>1)panel.scrollTo({top:Math.max(0,next),
+    behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 function focusSource(){
   if(isImmersed())toggleImmersion();
@@ -548,6 +557,7 @@ function paintReader(){
   panel.tabIndex=lines.length?0:-1;
   $('workspace').dataset.stage=lines.length?'reading':episode?'audio':'start';
   document.body.dataset.reading=display;
+  $('readingControls').hidden=!lines.length;
   $('viewModes').hidden=!lines.length||isImmersed();
   $('readerFoot').hidden=!lines.length;
   $('expandSentence').hidden=true;
@@ -797,6 +807,7 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
   sourceFeedback('importStatus','');
   const label=episode?.title||(episode?'播客精听':'导入节目');
   text('title',label);
+  $('title').lang=episode&&!/[\p{Script=Han}]/u.test(label)?'en':'zh-CN';
   text('channel',episode?.show||'播客精听');
   text('nowTitle',episode?label:'节目库');
   nowSubtitle=episode?'节目库'+(episode.show?' · '+episode.show:''):'添加或恢复节目';
@@ -1038,7 +1049,11 @@ $('editSegments').onclick=()=>{
   render();
 };
 $('speed').onclick=()=>{
-  openSheet('播放速度','<div class="speedOptions">'+[.75,.85,1,1.1,1.25].map(rate=>'<button type="button" class="option" data-rate="'+rate+'" aria-pressed="'+(rate===(prefs.rate||1))+'">'+rate+'×</button>').join('')+'</div>',$('speed'));
+  const selected=Number(prefs.rate)||1;
+  const rates=[.75,.85,1,1.1,1.25];
+  if(Number.isFinite(selected)&&selected>=.5&&selected<=2&&!rates.includes(selected))rates.push(selected);
+  rates.sort((a,b)=>a-b);
+  openSheet('播放速度','<div class="speedOptions">'+rates.map(rate=>'<button type="button" class="option" data-rate="'+rate+'" aria-pressed="'+(rate===selected)+'">'+rate+'×</button>').join('')+'</div>',$('speed'));
   for(const button of document.querySelectorAll('[data-rate]'))button.onclick=()=>{
     prefs.rate=+button.dataset.rate;
     player.configure({rate:prefs.rate});
@@ -1429,27 +1444,38 @@ $('pdfFile').onchange=async event=>{
 $('cueTiming').onclick=()=>{
   const line=episode?.lines?.[lane];
   if(!line)return;
-  const target=episode,position=audio.currentTime||target.position||0;
+  const target=episode,position=currentPosition();
   openSheet('校准本句','<p id="editSentence"></p><label>句首（秒）<input class="dialogInput" type="number" min="0" step=".05" id="cueFrom"></label>'+
     '<label>句尾（秒）<input class="dialogInput" type="number" min="0" step=".05" id="cueTo"></label>'+
     '<div class="sheetRow"><button id="markFrom" class="option">播放位置作句首</button><button id="markTo" class="option">播放位置作句尾</button></div>'+
-    '<button id="saveCue" class="primary">保存时间轴</button><p id="cueError" role="status" class="note"></p>');
+    '<button id="saveCue" class="primary">保存时间轴</button><p id="cueError" role="status" class="note"></p>',$('cueTiming'));
   text('editSentence',line.text);
   $('cueFrom').value=line.start??position.toFixed(2);
   $('cueTo').value=line.end??'';
-  for(const [id,field] of [['markFrom','cueFrom'],['markTo','cueTo']])$(id).onclick=()=>{$(field).value=audio.currentTime.toFixed(2)};
-  $('saveCue').onclick=async()=>{
+  for(const [id,field] of [['markFrom','cueFrom'],['markTo','cueTo']])$(id).onclick=()=>{$(field).value=currentPosition().toFixed(2)};
+  const save=$('saveCue'),errorStatus=$('cueError');
+  save.onclick=async()=>{
     if(episode!==target||!target.lines.includes(line))return;
+    save.disabled=true;
+    const prior={...line};
     try{
       Object.assign(line,checkedTiming($('cueFrom').value,$('cueTo').value,audio.duration||target.duration));
+      if(!await persist()){
+        for(const field of ['start','end','confidence']){
+          if(Object.hasOwn(prior,field))line[field]=prior[field];
+          else delete line[field];
+        }
+        throw Error('时间轴未能保存，请稍后重试。');
+      }
+      if(episode!==target)return;
       rebuildSegments();
       player.clearRange();
       player.lines=target.lines;
-      await persist();
-      $('sheet').close();
+      if(save.isConnected&&sheet.open)sheet.close();
       paintReader();
       report('已保存本句时间轴。');
-    }catch(error){text('cueError',error.message);}
+    }catch(error){errorStatus.textContent=error.message;}
+    finally{save.disabled=false;}
   };
 };
 
