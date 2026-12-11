@@ -33,6 +33,7 @@ let deviceSync,deviceCode='',deviceStatus='';
 let pdfDraft=null,updateRegistration,updateInProgress=false,importing=false,readingPdf=false;
 let translationJob,alignmentJob;
 let libraryState='loading',savedWorkspace={library:{},prefs:{}},saveQueue=Promise.resolve();
+let fitRequest;
 const TEA_GUID='urn:bbc:podcast:p0pq6mng';
 const TEA_AUDIO='https://downloads.bbc.co.uk/learningenglish/realeasyenglish/261127_REE_tea_download.mp3';
 const RESUME_EPISODE='bbc-tea';
@@ -148,9 +149,73 @@ function transport(){
 }
 function showTranslation(element,line){
   const translation=line.zh||'';
+  const hidden=prefs.bilingual===false||!line.zh;
+  const changed=element.textContent!==translation||element.hidden!==hidden;
   if(element.textContent!==translation)element.textContent=translation;
-  element.hidden=prefs.bilingual===false||!line.zh;
+  element.hidden=hidden;
+  return changed;
 }
+function fitSentence(){
+  fitRequest=undefined;
+  const original=$('original'),translated=$('translated'),expand=$('expandSentence');
+  if(!original||!translated||!panel.clientHeight){expand.hidden=true;return;}
+  const frame=original.parentElement;
+  frame.removeAttribute('data-preview');
+  original.style.removeProperty('--fit-size');
+  translated.style.removeProperty('--fit-size');
+  const bounds=getComputedStyle(panel);
+  const room=panel.clientHeight-parseFloat(bounds.paddingTop)-parseFloat(bounds.paddingBottom);
+  const fits=()=>frame.getBoundingClientRect().height<=room+1;
+  if(fits()){expand.hidden=true;return;}
+
+  const entries=[[original,22],[translated,15]].filter(([element])=>!element.hidden)
+    .map(([element,floor])=>[element,parseFloat(getComputedStyle(element).fontSize),floor]);
+  const sizeAt=fraction=>{
+    for(const [element,max,floor] of entries){
+      element.style.setProperty('--fit-size',(floor+(max-floor)*fraction)+'px');
+    }
+  };
+  sizeAt(0);
+  if(fits()){
+    let lower=0,upper=1;
+    for(let step=0;step<6;step++){
+      const candidate=(lower+upper)/2;
+      sizeAt(candidate);
+      if(fits())lower=candidate;
+      else upper=candidate;
+    }
+    sizeAt(lower);
+    expand.hidden=true;
+    return;
+  }
+
+  // Keep a readable preview of both languages on short screens and long cues.
+  frame.toggleAttribute('data-preview',true);
+  const bilingual=!translated.hidden;
+  const gap=bilingual?8:0;
+  const translationHeight=bilingual?Math.max(parseFloat(getComputedStyle(translated).lineHeight),(room-gap)*.40):0;
+  for(const [element,space] of [[original,room-gap-translationHeight],[translated,translationHeight]]){
+    if(element.hidden)continue;
+    const lineHeight=parseFloat(getComputedStyle(element).lineHeight);
+    element.style.setProperty('--preview-lines',Math.max(1,Math.floor(space/lineHeight)));
+  }
+  text('expandSentence',bilingual?'展开双语':'展开原文');
+  expand.hidden=false;
+}
+function scheduleSentenceFit(){
+  if(fitRequest===undefined)fitRequest=requestAnimationFrame(fitSentence);
+}
+if('ResizeObserver'in globalThis)new ResizeObserver(scheduleSentenceFit).observe(panel);
+else addEventListener('resize',scheduleSentenceFit);
+$('expandSentence').onclick=()=>{
+  const line=episode?.lines?.[lane];
+  if(!line)return;
+  const bilingual=prefs.bilingual!==false&&Boolean(line.zh);
+  openSheet(bilingual?'本句双语':'本句原文','<p class="expandedOriginal" id="expandedOriginal" lang="en"></p>'+
+    (bilingual?'<p class="expandedTranslation" id="expandedTranslation" lang="zh-CN"></p>':''));
+  text('expandedOriginal',line.text);
+  if(bilingual)text('expandedTranslation',line.zh);
+};
 function paintTranslationControls(){
   const lines=episode?.lines||[];
   const active=!!translationJob&&translationJob.target===episode;
@@ -173,12 +238,14 @@ function paintSelection(resetScroll=true){
   $('focusProgress').max=lines.length;
   $('focusProgress').value=lane+1;
   const original=$('original');
-  if(original&&original.textContent!==line.text){
+  const originalChanged=original&&original.textContent!==line.text;
+  if(originalChanged){
     original.textContent=line.text;
     original.parentElement.toggleAttribute('data-long',line.text.length>116);
   }
   const translated=$('translated');
-  if(translated)showTranslation(translated,line);
+  const translationChanged=translated&&showTranslation(translated,line);
+  if(originalChanged||translationChanged)scheduleSentenceFit();
   if(readerView()==='full'){
     panel.querySelector('[aria-current=true]')?.removeAttribute('aria-current');
     panel.querySelector('[data-cue="'+lane+'"]')?.setAttribute('aria-current','true');
@@ -233,6 +300,7 @@ function paintReader(){
   document.body.dataset.reading=display;
   $('viewModes').hidden=!lines.length||isImmersed();
   $('readerFoot').hidden=!lines.length;
+  $('expandSentence').hidden=true;
   $('cue').hidden=!lines.length;
   $('locate').hidden=!lines.length||display!=='full';
   $('focusView').setAttribute('aria-pressed',String(view==='focus'));
