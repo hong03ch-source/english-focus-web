@@ -105,6 +105,7 @@ export class Player {
     this.repeat = 1;
     this.lines = lines;
     this.pending = Math.max(0,position || 0);
+    this.lastPosition = this.pending;
     this.options.a = this.options.b = null;
     this.options.skip = [];
     this.audio.preload = preload;
@@ -139,6 +140,9 @@ export class Player {
     if(this.deferredSource){
       this.audio.src=this.deferredSource;
       this.deferredSource=null;
+    }else if(this.audio.error&&this.audio.getAttribute('src')){
+      this.pending??=this.audio.currentTime||this.lastPosition||0;
+      this.audio.load();
     }
     const position=this.pending??this.audio.currentTime;
     if(this.range&&(this.rangeEnded||position<this.range.start||position>=this.rangeEnd()))this.seek(this.range.start);

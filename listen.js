@@ -1343,7 +1343,7 @@ async function openLibrary(message='',trigger=$('library')){
   filter.onchange=sort.onchange=paint;
   paint();
 }
-function recentEpisode(item){return Math.max(item.lastPlayedAt||0,item.positionAt||0,item.addedAt||0);}
+function recentEpisode(item){return item.lastPlayedAt||item.positionAt||item.addedAt||0;}
 function episodeComplete(item){return item.duration>0&&item.position>=item.duration;}
 
 function openEpisodeManager(item){
