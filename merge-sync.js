@@ -7,7 +7,7 @@ export function sameValue(a,b){
   return keys.length===Object.keys(b).length&&keys.every(k=>own(b,k)&&sameValue(a[k],b[k]));
 }
 
-const positionFields = new Set(['position','saved','positionAt','cursor']);
+const positionFields = new Set(['position','saved','positionAt','cursor','resumeCue']);
 const timingFields = new Set(['start','end','confidence']);
 const keySet = (...objects)=>new Set(objects.flatMap(o=>Object.keys(o||{})));
 const project = (o,keys)=>Object.fromEntries([...keys].filter(k=>own(o,k)).map(k=>[k,o[k]]));

@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5f6f0" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141a16" media="(prefers-color-scheme: dark)">
@@ -21,7 +22,12 @@
     <p id="updateStatus" class="status" role="status"></p>
   </nav>
 </header>
-<main id="workspace" data-stage="start">
+<main id="workspace" data-stage="opening">
+  <section id="startup" aria-labelledby="startupTitle">
+    <h1 id="startupTitle">正在打开上次学习</h1>
+    <p id="startupStatus" class="status" role="status">正在读取这台设备的学习记录…</p>
+    <a href="./connect.html" class="startupRepair">重新载入应用</a>
+  </section>
   <aside class="setup" aria-labelledby="title">
     <div class="episodeHeader">
       <div class="episodeArt podcastArt" aria-hidden="true" hidden><img id="episodeCover" alt="" loading="lazy"></div>
@@ -98,6 +104,14 @@
 </footer>
 <dialog id="sheet" aria-labelledby="sheetTitle"><div class="sheetHead"><h2 id="sheetTitle" tabindex="-1" autofocus></h2><button id="dismiss" class="utility" type="button" aria-label="关闭">×</button></div><div id="sheetBody"></div></dialog>
 <audio id="audio" preload="none"></audio>
+<script>
+setTimeout(function () {
+  var state = document.getElementById('startupStatus');
+  if (document.getElementById('workspace').dataset.stage === 'opening' && !state.hasAttribute('data-reported')) {
+    state.textContent = '打开时间比平时长。可点「重新载入应用」重试。';
+  }
+}, 4000);
+</script>
 <script type="module" src="./listen.js"></script>
 </body>
 </html>

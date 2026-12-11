@@ -55,14 +55,32 @@ export function mergeDeviceState(before,local,remote){
   const library=Object.assign(Object.create(null),remote.library);
   for(const [id,item] of Object.entries(local.library)){
     const online=library[id];
-    library[id]=online?mergeRecords('episode:'+id,before.library[id]||{},item,online).value:item;
+    if(!online){library[id]=item;continue;}
+    const merged={...mergeRecords('episode:'+id,before.library[id]||{},item,online).value};
+    const localAt=item.positionAt||0,remoteAt=online.positionAt||0;
+    if(localAt!==remoteAt){
+      const newest=localAt>remoteAt?item:online;
+      for(const field of ['position','positionAt','resumeCue']){
+        if(Object.hasOwn(newest,field))merged[field]=newest[field];
+        else delete merged[field];
+      }
+    }
+    library[id]=merged;
   }
   const activity=state=>Math.max(state.lastAt||0,state.library[state.last]?.positionAt||0);
   const preferred=local.last&&(!remote.last||activity(local)>activity(remote))?local:remote;
-  return {version:1,library,last:preferred.last||'',lastAt:preferred.lastAt||0};
+  const focus=readSyncedFocus(local.focus);
+  const remoteFocus=readSyncedFocus(remote.focus);
+  const latest=focus&&(!remoteFocus||focus.at>remoteFocus.at)?focus:remoteFocus;
+  return {version:1,library,last:preferred.last||'',lastAt:preferred.lastAt||0,...(latest?{focus:latest}:{})};
 }
 
-const sharedFields=['id','title','show','guid','audio','cover','duration','position','positionAt','pdfName'];
+export function readSyncedFocus(value){
+  return value&&typeof value.enabled==='boolean'&&Number.isFinite(value.at)&&value.at>0?
+    {enabled:value.enabled,at:value.at}:undefined;
+}
+
+const sharedFields=['id','title','show','guid','audio','cover','duration','position','positionAt','resumeCue','pdfName'];
 const sharedLineFields=['text','zh','speaker','start','end','confidence','zhSource'];
 const selectFields=(object,fields)=>Object.fromEntries(fields
   .filter(field=>Object.hasOwn(object,field)).map(field=>[field,object[field]]));
@@ -78,15 +96,22 @@ export function applySyncedEpisode(previous,next){
     if(!observed.has(key))observed.set(key,[]);
     observed.get(key).push(line);
   }
-  return {...previous,...next,lines:next.lines.map(line=>({...observed.get(lineKey(line))?.shift(),...line}))};
+  const result={...previous,...next,lines:next.lines.map(line=>({...observed.get(lineKey(line))?.shift(),...line}))};
+  if(!next.resumeCue&&next.positionAt!==previous.positionAt)delete result.resumeCue;
+  return result;
 }
 
 export async function connectDevices({endpoint,code,getState,apply,report,canApply}){
   const {key,access}=await deviceKeys(code);
   const headers={Authorization:'Bearer '+access};
-  let baseline=empty(),remote=empty(),tag='"r0"',loaded=false,running,timer,closed=false;
+  let baseline=empty(),remote=empty(),tag='"r0"',loaded=false,running,timer,closed=false,flushQueued=false;
   let lastPush=0;
-  const signal=()=>AbortSignal.timeout(9500);
+  const signal=()=>{
+    if(typeof AbortSignal.timeout==='function')return AbortSignal.timeout(9500);
+    const timeout=new AbortController();
+    setTimeout(()=>timeout.abort(),9500);
+    return timeout.signal;
+  };
   const responseTag=response=>(response.headers.get('ETag')||'').replace(/^W\//,'');
   async function pull(){
     const requestURL=new URL(endpoint);
@@ -123,26 +148,42 @@ export async function connectDevices({endpoint,code,getState,apply,report,canApp
         const next=mergeDeviceState(baseline,local,remote);
         if(closed)return false;
         if(!sameValue(next,remote)&&!await push(next))continue;
-        if(canApply()&&!sameValue(next,local))await apply(structuredClone(next));
-        baseline=next;
+        if(!sameValue(next,local)){
+          if(canApply()&&await apply(structuredClone(next),local)===true)baseline=next;
+          else{
+            report('本机进度已保存 · 暂停后更新续听');
+            return true;
+          }
+        }else{
+          baseline=next;
+        }
         report('续听已同步');
         return true;
       }
       return false;
     }catch(error){
-      if(!closed)report(error.message||'改动已保存在本机');
+      if(!closed)report(error.name==='TypeError'||error.name==='TimeoutError'||error.name==='AbortError'?
+        '暂时连不上续听服务 · 已存本机':error.message||'改动已保存在本机');
       return false;
     }
   }
   function refresh(){
     if(closed)return Promise.resolve(false);
     if(!navigator.onLine){report('离线 · 已存本机');return Promise.resolve(false);}
-    return running??=(cycle().finally(()=>{running=null;}));
+    return running??=(cycle().finally(()=>{
+      running=null;
+      if(flushQueued&&!closed){flushQueued=false;void refresh();}
+    }));
+  }
+  function flush(){
+    if(timer){clearTimeout(timer);timer=null;}
+    if(running){flushQueued=true;return running;}
+    return refresh();
   }
   function schedule(){
     if(closed||timer)return;
     timer=setTimeout(()=>{timer=null;void refresh();},Math.max(1200,9500-(Date.now()-lastPush)));
   }
   const interval=setInterval(()=>{if(!document.hidden)void refresh();},22000);
-  return {refresh,schedule,stop(){closed=true;clearInterval(interval);clearTimeout(timer);}};
+  return {refresh,flush,schedule,stop(){closed=true;clearInterval(interval);clearTimeout(timer);}};
 }

@@ -88,6 +88,13 @@ main {
   padding: clamp(12px, 2vw, 28px) max(var(--gutter), env(safe-area-inset-right, 0px)) calc(var(--dock-space) + env(safe-area-inset-bottom, 0px)) max(var(--gutter), env(safe-area-inset-left, 0px));
   display: grid; align-items: start; gap: clamp(15px, 2.7vw, 42px);
 }
+#workspace:not([data-stage=opening]) #startup, #workspace[data-stage=opening] > :not(#startup) { display: none; }
+#startup {
+  grid-column: 1 / -1; width: min(100%, 580px); margin-inline: auto; padding: clamp(22px, 5vw, 46px);
+  border-radius: 24px; border: 1px solid var(--line); background: var(--surface);
+}
+#startup .status { margin-top: 12px; }
+.startupRepair { display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; color: var(--accent); font-size: 13px; font-weight: 650; }
 .setup { min-width: 0; padding: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 23px; box-shadow: 0 1px 3px #142c1409; }
 .episodeHeader { display: flex; min-width: 0; align-items: center; gap: 12px; }
 .episodeTitle { min-width: 0; }

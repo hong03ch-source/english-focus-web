@@ -1,5 +1,6 @@
 import {Player,get,put,putAll,saveWorkspace,parseTranscript,alignTranscript} from './engine.js';
 import {checkedTiming,mergeImportedTranscript} from './listen-data.js';
+import {sameValue} from './merge-sync.js';
 import * as runtime from './runtime.js';
 
 const $=id=>document.getElementById(id);
@@ -48,6 +49,7 @@ function canImport(id){return typeof id==='string'&&id.length<=2040&&!['__proto_
 let library={},prefs={},episode,lane=-1,view='focus',resumeReady=false;
 let cloud,source,objectUrl,operation=0,lastWrite=0,seekChanged=false,fileRequest=0;
 let deviceSync,deviceCode='',deviceStatus='';
+let storedDeviceCode='';
 let pdfDraft=null,updateRegistration,updateInProgress=false,importing=false,readingPdf=false;
 let activeController=navigator.serviceWorker?.controller,updateInAnotherTab=false;
 let translationJob,alignmentJob;
@@ -105,14 +107,22 @@ function checkpoint(position,force=false){
 }
 function savePosition(position,force=false,exact=false){
   if(!episode||!Number.isFinite(position))return;
-  const changed=Math.abs((episode.position||0)-position)>(exact?0:.12);
-  if(changed){episode.position=position;episode.positionAt=Date.now();}
+  const line=episode.lines?.[lane];
+  const previous=episode.resumeCue;
+  const cueChanged=line&&(previous?.index!==lane||previous.text!==line.text||previous.speaker!==(line.speaker||''));
+  const changed=cueChanged||Math.abs((episode.position||0)-position)>(exact?0:.12);
+  if(changed){
+    episode.position=position;
+    episode.positionAt=Math.max(Date.now(),(episode.positionAt||0)+1);
+    if(line)episode.resumeCue={index:lane,text:line.text,speaker:line.speaker||''};
+    else delete episode.resumeCue;
+  }
   if(force||changed&&Date.now()-lastWrite>2000){
     lastWrite=Date.now();
     return persist().then(saved=>{
       if(force&&saved){
         void cloud?.flush();
-        void deviceSync?.refresh();
+        void deviceSync?.flush();
       }
       return saved;
     });
@@ -189,8 +199,12 @@ document.addEventListener('visibilitychange',()=>{
   else if(audio.paused)void cloud?.flush(true);
   if(!document.hidden)void deviceSync?.refresh();
 });
-addEventListener('pagehide',()=>{if(!audio.paused)checkpoint(audio.currentTime,true)});
+addEventListener('pagehide',()=>{
+  if(!audio.paused)checkpoint(audio.currentTime,true);
+  else void deviceSync?.flush();
+});
 addEventListener('online',()=>void deviceSync?.refresh());
+addEventListener('pageshow',event=>{if(event.persisted)void deviceSync?.refresh();});
 $('dismiss').onclick=()=>sheet.close();
 sheet.addEventListener('close',()=>{
   if(sheet.open)return;
@@ -357,18 +371,31 @@ function emptyReader(){
   const content=document.createElement('div');
   content.className='emptyContent';
   const headline=document.createElement('h3');
-  headline.textContent=episode?'导入这期的文稿':'开始精听';
+  const canResume=!episode&&Boolean(RESUME_API);
+  headline.textContent=episode?'导入这期的文稿':canResume?'继续上次学习':'开始精听';
   const hint=document.createElement('p');
-  hint.textContent=episode?'PDF 导入后可逐句查看原文和译文。':'导入播客链接，再添加这期的 PDF 文稿。';
+  hint.textContent=episode?'PDF 导入后可逐句查看原文和译文。':canResume?
+    '这台设备还没有节目。可以连接私密续听链接，或导入新节目。':'导入播客链接，再添加这期的 PDF 文稿。';
+  const actions=document.createElement('div');
+  actions.className='sheetRow';
+  if(canResume){
+    const restore=document.createElement('button');
+    restore.type='button';
+    restore.className='emptyAction';
+    restore.textContent='恢复续听';
+    restore.onclick=()=>openDeviceSheet(restore);
+    actions.append(restore);
+  }
   const action=document.createElement('button');
   action.type='button';
-  action.className='emptyAction';
+  action.className=canResume?'option importAction':'emptyAction importAction';
   action.textContent=episode?'选择 PDF':'填写播客链接';
   action.onclick=()=>{
     focusSource();
     if(episode)$('pdfFile').click();
   };
-  content.append(headline,hint,action);
+  actions.append(action);
+  content.append(headline,hint,actions);
   panel.append(art,content);
 }
 function paintReader(){
@@ -583,6 +610,12 @@ function cueAt(lines,position){
   return 0;
 }
 
+function resumeLane(lines,item){
+  const cursor=item.resumeCue;
+  const line=Number.isInteger(cursor?.index)?lines[cursor.index]:null;
+  return line&&line.text===cursor.text&&(line.speaker||'')===cursor.speaker?cursor.index:cueAt(lines,item.position||0);
+}
+
 let opening=0;
 async function selectEpisode(item,{saveOutgoing=true}={}){
   const attempt=++opening;
@@ -595,6 +628,7 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
   if(translationJob?.target!==item)stopTranslation();
   if(alignmentJob?.target!==item)stopAlignment();
   episode=item||null;
+  if(episode?.id===RESUME_EPISODE&&typeof prefs.teaFocus?.enabled==='boolean')prefs.immersive=prefs.teaFocus.enabled;
   source='';
   sourceFeedback('pdfStatus','');
   sourceFeedback('importStatus','');
@@ -626,7 +660,7 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
   if(attempt!==opening)return;
   source=stored?(objectUrl=URL.createObjectURL(stored)):webAudio(episode.audio);
   const position=episode.position||0;
-  lane=cueAt(lines,position);
+  lane=resumeLane(lines,episode);
   if(source){
     const repeats=episode.loop?.mode==='sentence'&&validCue(lines[lane]);
     player.load(source,lines,{position,rate:prefs.rate||1,preload:'none'});
@@ -638,6 +672,7 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
     report('这期节目需要重新导入有效的音频链接。');
   }
   paintReader();
+  if(readerView()==='full')locateCurrent();
 }
 
 function selectCue(index,play=false){
@@ -647,7 +682,12 @@ function selectCue(index,play=false){
   paintSelection();
   text('cueAnnouncePosition','第 '+(index+1)+' 句。');
   text('cueAnnounceText',line.text);
-  if(!validCue(line)){player.pause();report(isImmersed()?'':'本句待对齐，可用「校准本句」标注起止时间。');return;}
+  if(!validCue(line)){
+    void savePosition(currentPosition(),true,true);
+    player.pause();
+    report(isImmersed()?'':'本句待对齐，可用「校准本句」标注起止时间。');
+    return;
+  }
   report('');
   const targetIndex=lane;
   void savePosition(line.start,!play,true);
@@ -676,12 +716,10 @@ function commitSeek(requested){
   const duration=Number.isFinite(audio.duration)?audio.duration:episode?.duration||Infinity;
   const position=Math.max(0,Math.min(duration,requested));
   seekChanged=false;
+  if(episode.lines?.length)lane=cueAt(episode.lines,position);
   void savePosition(position,true,true);
   player.seek(position);
-  if(player.index<0&&episode.lines?.length){
-    lane=cueAt(episode.lines,position);
-    paintSelection(false);
-  }
+  if(episode.lines?.length)paintSelection(false);
 }
 function stepTimedCue(direction){
   const lines=episode?.lines||[];
@@ -746,11 +784,13 @@ function paintImmersion(){
 function toggleImmersion(){
   if(!episode){void openLibrary('选择节目后即可开始专注。',$('immersion'));return;}
   prefs.immersive=!prefs.immersive;
+  const shared=episode.id===RESUME_EPISODE&&!episode.local;
+  if(shared){prefs.teaFocus={enabled:prefs.immersive,at:Math.max(Date.now(),(prefs.teaFocus?.at||0)+1)};}
   report('');
   paintReader();
   window.scrollTo(0,0);
   if(readerView()==='full')locateCurrent();
-  void persist();
+  void persist().then(saved=>{if(saved&&shared)void deviceSync?.flush();});
 }
 $('immersion').onclick=toggleImmersion;
 $('sentencePause').onclick=()=>{
@@ -834,7 +874,7 @@ async function openLibrary(message='',trigger=$('library')){
   const messageNode=$('libraryMessage');
   messageNode.textContent=message||'正在读取节目库…';
   $('restoreLibrary').onclick=openRecoverySheet;
-  if(RESUME_API)$('deviceLink').onclick=openDeviceSheet;
+  if(RESUME_API)$('deviceLink').onclick=()=>openDeviceSheet($('deviceLink'));
   $('addFromLibrary').onclick=()=>{
     sheetTrigger=null;
     $('sheet').close();
@@ -1201,46 +1241,65 @@ function showUpdate(){
 function showDeviceStatus(message){
   deviceStatus=message;
   if($('deviceStatus'))text('deviceStatus',message);
+  if(!privateSite&&RESUME_API){
+    $('syncStatus').hidden=!message;
+    text('syncStatus',message);
+  }
 }
 async function sendableWorkspace(){
   await saveQueue;
   const [records,settings]=await Promise.all([get('library'),get('prefs')]);
-  const {syncableEpisode}=await import('./device-sync.js');
+  const {readSyncedFocus,syncableEpisode}=await import('./device-sync.js');
   const entry=records?.[RESUME_EPISODE];
   const online=entry&&!entry.local?{[RESUME_EPISODE]:syncableEpisode(entry)}:{};
   const last=online[RESUME_EPISODE]?RESUME_EPISODE:'';
-  return {version:1,library:online,last,lastAt:last===settings?.last?settings.lastAt||0:0};
+  const focus=last?readSyncedFocus(settings?.teaFocus):undefined;
+  return {version:1,library:online,last,lastAt:last===settings?.last?settings.lastAt||0:0,...(focus?{focus}:{})};
 }
-async function applyDeviceWorkspace(incoming){
-  await saveQueue;
-  const {applySyncedEpisode}=await import('./device-sync.js');
+async function applyDeviceWorkspace(incoming,expected){
+  const {applySyncedEpisode,readSyncedFocus}=await import('./device-sync.js');
+  const newest=await sendableWorkspace();
+  if(!canApplyDeviceWorkspace()||!sameValue(newest,expected))return false;
   const record=incoming.library[RESUME_EPISODE];
   if(record&&!library[RESUME_EPISODE]?.local){
     library[RESUME_EPISODE]=applySyncedEpisode(library[RESUME_EPISODE],record);
+    const focus=readSyncedFocus(incoming.focus);
+    if(focus)prefs.teaFocus=focus;
+    else if(!episode&&typeof prefs.immersive!=='boolean'&&record.lines.length)prefs.immersive=true;
   }
   if(record&&(!episode||episode.id===RESUME_EPISODE)){
     prefs.last=RESUME_EPISODE;
     prefs.lastAt=incoming.lastAt;
   }
   const next=library[prefs.last]||episode||Object.values(library)[0];
+  if(!episode&&next){
+    const saved=await persist();
+    if(saved&&!episode)await selectEpisode(next,{saveOutgoing:false});
+    return saved;
+  }
   if(next&&next!==episode)await selectEpisode(next,{saveOutgoing:false});
-  await persist();
+  return persist();
+}
+function canApplyDeviceWorkspace(){
+  return audio.paused&&!translationJob&&!alignmentJob&&!importing&&!readingPdf&&
+    (!sheet.open||Boolean($('devicePairCode')));
 }
 async function startDeviceSync(code){
   const {connectDevices}=await import('./device-sync.js');
   const client=await connectDevices({
     endpoint:RESUME_API,code,getState:sendableWorkspace,apply:applyDeviceWorkspace,report:showDeviceStatus,
-    canApply:()=>audio.paused&&!translationJob&&!alignmentJob&&!importing&&!readingPdf&&
-      (!$('sheet').open||Boolean($('devicePairCode'))),
+    canApply:canApplyDeviceWorkspace,
   });
   const previous=deviceSync;
   const priorCode=deviceCode;
   const okay=await client.refresh();
   if(!okay&&priorCode!==code){client.stop();return false;}
-  await put('device-resume-code',code);
+  try{if(storedDeviceCode!==code)await put('device-resume-code',code);}
+  catch(error){client.stop();throw error;}
   previous?.stop();
   deviceSync=client;
-  deviceCode=code;
+  deviceCode=storedDeviceCode=code;
+  if(!okay)client.schedule();
   return true;
 }
 function makeDeviceLink(code){
@@ -1248,13 +1307,14 @@ function makeDeviceLink(code){
   url.hash=new URLSearchParams({resume:code}).toString();
   return url.href;
 }
-function openDeviceSheet(){
-  openSheet('跨设备续听','<p class="note">在另一台设备打开同一条私密续听链接，即可继续听《Talking about tea》。</p>'+
+function openDeviceSheet(trigger=document.activeElement){
+  openSheet('跨设备续听','<p class="note">在这台设备的主屏幕应用里粘贴一次私密续听链接。连接后，打开图标即可回到《Talking about tea》的进度、句子和专注模式。</p>'+
     '<label>续听链接<input id="devicePairCode" class="dialogInput" type="text" autocomplete="off" spellcheck="false"></label>'+
     '<p id="deviceStatus" class="note" role="status"></p><div class="sheetRow">'+
     '<button id="pairDevice" type="button" class="primary">连接这台设备</button>'+
+    '<button id="pasteDeviceLink" type="button" class="option" hidden>粘贴续听链接</button>'+
     '<button id="copyDeviceLink" type="button" class="option" hidden>复制续听链接</button>'+
-    '<button id="backToLibrary" type="button" class="option">返回节目库</button></div>');
+    '<button id="backToLibrary" type="button" class="option">返回节目库</button></div>',trigger);
   const field=$('devicePairCode');
   field.placeholder='粘贴你的私密续听链接';
   if(deviceCode)field.value=makeDeviceLink(deviceCode);
@@ -1266,26 +1326,57 @@ function openDeviceSheet(){
   $('backToLibrary').onclick=()=>void openLibrary();
   showDeviceStatus(deviceStatus);
   const pair=$('pairDevice');
+  const paste=$('pasteDeviceLink');
+  paste.hidden=!navigator.clipboard?.readText||Boolean(deviceCode);
+  paste.onclick=async()=>{
+    try{
+      const value=await navigator.clipboard.readText();
+      if(!field.isConnected)return;
+      const {readDeviceCode}=await import('./device-sync.js');
+      if(!readDeviceCode(value))throw Error('invalid link');
+      field.value=value;
+      pair.click();
+    }catch{
+      if(!field.isConnected)return;
+      field.focus();
+      showDeviceStatus('请在上方输入框中手动粘贴私密续听链接。');
+    }
+  };
   pair.onclick=async()=>{
+    if(pair.disabled)return;
     pair.disabled=true;
+    showDeviceStatus('正在查找上次学习…');
     try{
       const {readDeviceCode}=await import('./device-sync.js');
       const code=readDeviceCode(field.value);
       if(!code)throw Error('请粘贴完整的续听链接。');
-      if(await startDeviceSync(code))openDeviceSheet();
+      if(await startDeviceSync(code)&&pair.isConnected){
+        if(location.hash.startsWith('#resume='))history.replaceState(history.state,'',location.pathname+location.search);
+        sheet.close();
+      }
     }catch(error){showDeviceStatus(error.message);}
     finally{pair.disabled=false;}
   };
 }
 
-const boot=Promise.all([get('library'),get('prefs')]).then(async ([localLibrary,localPrefs])=>{
+const pairingEnabled=Boolean(RESUME_API&&!privateSite);
+const boot=Promise.all([get('library'),get('prefs'),pairingEnabled?get('device-resume-code').catch(()=>null):null]).then(async ([localLibrary,localPrefs,savedCode])=>{
   library=Object.assign(Object.create(null),localLibrary);
   prefs=localPrefs||{};
+  storedDeviceCode=savedCode||'';
   savedWorkspace=structuredClone({library,prefs});
   libraryState='ready';
   view=prefs.readingView==='full'?'full':'focus';
   const initial=library[prefs.last]||Object.values(library)[0];
-  await selectEpisode(initial);
+  if(initial&&pairingEnabled&&initial.id===RESUME_EPISODE&&!initial.local&&!prefs.teaFocus&&typeof prefs.immersive==='boolean'){
+    prefs.teaFocus={enabled:prefs.immersive,at:prefs.lastAt||initial.positionAt||1};
+    void persist();
+  }
+  if(initial||!pairingEnabled||(!storedDeviceCode&&!location.hash.startsWith('#resume=')))await selectEpisode(initial);
+  else{
+    $('startupStatus').dataset.reported='';
+    text('startupStatus','正在从加密续听恢复节目和进度…');
+  }
   const url=new URLSearchParams(location.search).get('url')||new URLSearchParams(location.search).get('text');
   if(url)$('podcastUrl').value=url;
   if(privateSite){
@@ -1310,23 +1401,33 @@ const boot=Promise.all([get('library'),get('prefs')]).then(async ([localLibrary,
   }
 }).catch(()=>{
   libraryState='error';
+  $('startupStatus').dataset.reported='';
+  text('startupStatus','暂时无法读取本机学习记录，请重新载入应用。');
   report('浏览器存储暂不可用。请关闭隐私浏览后重试。');
 });
-if(RESUME_API&&!privateSite)void boot.then(async()=>{
+if(pairingEnabled)void boot.then(async()=>{
   if(libraryState!=='ready')return;
   const fragment=location.hash;
-  const saved=await get('device-resume-code');
+  const saved=storedDeviceCode;
   if(!saved&&!fragment.startsWith('#resume='))return;
-  const {readDeviceCode}=await import('./device-sync.js');
-  const pasted=readDeviceCode(fragment);
-  const code=pasted||readDeviceCode(saved);
-  if(!code)return;
-  deviceCode=pasted?'':code;
-  if(await startDeviceSync(code)){
-    if(pasted)history.replaceState(history.state,'',location.pathname+location.search);
-  }else if(pasted){
-    openDeviceSheet();
-    $('devicePairCode').value=makeDeviceLink(pasted);
+  try{
+    const {readDeviceCode}=await import('./device-sync.js');
+    const pasted=readDeviceCode(fragment);
+    const code=pasted||readDeviceCode(saved);
+    if(!code)return;
+    deviceCode=pasted?'':code;
+    if(await startDeviceSync(code)){
+      if(pasted)history.replaceState(history.state,'',location.pathname+location.search);
+    }else if(pasted){
+      openDeviceSheet();
+      $('devicePairCode').value=makeDeviceLink(pasted);
+    }
+  }catch{showDeviceStatus('暂时无法连接续听服务。');}
+  finally{
+    if(!episode&&$('workspace').dataset.stage==='opening'){
+      await selectEpisode();
+      if(deviceStatus==='续听已同步')showDeviceStatus('续听已连接，暂时没有可恢复的节目。');
+    }
   }
-}).catch(()=>showDeviceStatus('暂时无法连接续听服务。'));
+});
 void boot;

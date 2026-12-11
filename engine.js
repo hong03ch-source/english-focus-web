@@ -93,7 +93,9 @@ export class Player {
     this.options.a = this.options.b = null;
     this.options.skip = [];
     this.audio.preload = preload;
-    this.audio.src = src;
+    this.deferredSource = preload==='none'?src:null;
+    if(this.deferredSource)this.audio.removeAttribute('src');
+    else this.audio.src = src;
     this.audio.load();
     this.configure({rate});
   }
@@ -116,6 +118,10 @@ export class Player {
   cancelWait() { clearTimeout(this.waitTimer); this.waitTimer = null; }
   async play() {
     this.cancelWait();
+    if(this.deferredSource){
+      this.audio.src=this.deferredSource;
+      this.deferredSource=null;
+    }
     if (this.held) this.seek(this.held.resumeAt);
     try { await this.audio.play(); }
     catch(error) { if(error.name !== 'AbortError') this.callbacks.onError?.('无法播放音频。请检查网络、音频授权或重新选择本地文件。'); }
