@@ -17,7 +17,6 @@
 <header class="top">
   <a class="brand" href="./" aria-label="English Focus"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>English Focus</span></a>
   <nav class="headerActions" aria-label="学习工作台">
-    <button id="library" class="utility" type="button" hidden><span class="symbol stack" aria-hidden="true"></span><span>节目库</span></button>
     <button id="update" class="utility" type="button"><span class="symbol refresh" aria-hidden="true">↻</span><span id="updateLabel">检查更新</span></button>
   </nav>
 </header>
@@ -74,9 +73,12 @@
 </main>
 <footer id="playerBar" class="player" aria-label="精听播放器">
   <div class="now">
-    <div class="nowIcon" aria-hidden="true"><span class="nowArt podcastArt" hidden><img id="nowCover" alt=""></span><span class="mark"><i></i><i></i><i></i><i></i></span></div>
-    <div class="nowText"><strong id="nowTitle">播客播放器</strong><span id="nowChannel">导入节目后播放</span></div>
-    <button id="immersion" class="utility" type="button" aria-label="专注模式" aria-pressed="false" hidden><span class="symbol expand" aria-hidden="true"></span><span id="immersionLabel">专注</span></button>
+    <button id="library" class="nowBrowse" type="button" aria-label="打开节目库" aria-haspopup="dialog">
+      <span class="nowIcon" aria-hidden="true"><span class="nowArt podcastArt" hidden><img id="nowCover" alt=""></span><span class="mark"><i></i><i></i><i></i><i></i></span></span>
+      <span class="nowText"><strong id="nowTitle">节目库</strong><span id="nowChannel">节目和学习进度</span></span>
+      <span class="symbol chevron" aria-hidden="true"></span>
+    </button>
+    <button id="immersion" class="utility" type="button" aria-label="专注模式" aria-pressed="false"><span class="symbol expand" aria-hidden="true"></span><span id="immersionLabel">专注模式</span></button>
   </div>
   <div class="transport">
     <button id="speed" class="control speed" type="button" aria-label="播放速度" disabled>1×</button>

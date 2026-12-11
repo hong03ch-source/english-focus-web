@@ -1,3 +1,5 @@
+import {mergeRecords,sameValue} from './merge-sync.js';
+
 // All media and learning data are local to the browser origin.
 let database;
 function openDatabase() {
@@ -30,6 +32,35 @@ export const putAll = entries => operation('readwrite', store => {
   for (const [key,value] of entries) request=store.put(value,key);
   return request;
 });
+
+// Read and write in the same transaction so another tab's imports never disappear
+// when this tab saves a playback position or a view preference.
+export async function saveWorkspace(before,after){
+  const db=await openDatabase();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('items','readwrite');
+    const store=tx.objectStore('items');
+    const libraryRequest=store.get('library');
+    const prefsRequest=store.get('prefs');
+    prefsRequest.onsuccess=()=>{
+      const library=Object.assign(Object.create(null),libraryRequest.result);
+      const prefs={...prefsRequest.result};
+      for(const [id,item] of Object.entries(after.library)){
+        const prior=before.library[id];
+        if(sameValue(prior,item))continue;
+        const current=library[id];
+        library[id]=current?mergeRecords('episode:'+id,prior||{},item,current).value:item;
+      }
+      for(const [key,value] of Object.entries(after.prefs)){
+        if(!sameValue(before.prefs[key],value))prefs[key]=value;
+      }
+      store.put(library,'library');
+      store.put(prefs,'prefs');
+    };
+    tx.oncomplete=()=>resolve();
+    tx.onabort=tx.onerror=()=>reject(tx.error||Error('Unable to save the study library.'));
+  });
+}
 
 const timed = line => line && Number.isFinite(line.start) && Number.isFinite(line.end) && line.start >= 0 && line.end > line.start;
 const bound = (n, low, high) => Math.min(high, Math.max(low, n));

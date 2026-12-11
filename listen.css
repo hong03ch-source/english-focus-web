@@ -33,7 +33,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100svh; background: var(--canvas); color: var(--ink); }
 body[data-reading=focus] { overflow-anchor: none; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 h1, h2, p { margin: 0; }
 button, summary { min-height: 44px; }
 button { cursor: pointer; border: 0; background: transparent; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
@@ -187,6 +187,10 @@ h2 { font-size: 19px; line-height: 1.2; letter-spacing: -.026em; font-weight: 68
   padding: 9px 12px;
 }
 .now { display: flex; grid-area: now; align-items: center; gap: 9px; min-width: 0; }
+.nowBrowse { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 3px 5px; border-radius: 12px; text-align: left; }
+.nowBrowse:hover { background: var(--tint); }
+.nowBrowse .chevron { margin-left: auto; color: var(--muted); }
+.nowBrowse .chevron::before { rotate: -45deg; }
 .nowIcon { display: flex; flex: 0 0 34px; }
 .nowArt { width: 34px; height: 34px; border-radius: 10px; }
 .nowIcon:has(.nowArt:not([hidden])) .mark { display: none; }
@@ -227,6 +231,9 @@ dialog::backdrop { background: #101e165d; -webkit-backdrop-filter: blur(4px); ba
 .sheetHead button { font-size: 25px; min-width: 44px; }
 #sheetBody, #choices { display: grid; gap: 10px; }
 #sheetBody label { font-size: 13px; color: var(--muted); display: grid; gap: 5px; }
+#sheetBody input[type=file] { width: 100%; min-height: 44px; font-size: 14px; }
+#backupText { padding-block: 8px; line-height: 1.45; resize: vertical; }
+#choices [aria-current=true] { background: var(--tint); border-color: var(--accent); }
 #pdfExample, #editSentence { font: 500 23px/1.2 var(--type); background: var(--tint); padding: 14px; border-radius: 13px; overflow-wrap: anywhere; }
 .sheetRow { display: flex; flex-wrap: wrap; gap: 6px; }
 .option { border: 1px solid var(--line); background: var(--paper); border-radius: 12px; padding: 8px 12px; text-align: left; overflow-wrap: anywhere; }
@@ -254,7 +261,7 @@ dialog::backdrop { background: #101e165d; -webkit-backdrop-filter: blur(4px); ba
   .readingArea.is-focus { padding-inline: clamp(38px, 5.8vw, 88px); }
   .original { font-size: clamp(34px, 4.6vw, 70px); }
   .sentenceFrame[data-long] .original { font-size: clamp(27px, 3.45vw, 51px); }
-  .player { grid-template: "now controls seek" 1fr / minmax(172px, 1fr) auto minmax(180px, 1fr); min-height: 76px; gap: 14px; }
+  .player { grid-template: "now controls seek" 1fr / minmax(235px, 1fr) auto minmax(156px, .95fr); min-height: 76px; gap: 14px; }
 }
 @media (max-width: 659px) {
   .top { min-height: 0; }

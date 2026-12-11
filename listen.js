@@ -1,4 +1,4 @@
-import {Player,get,put,putAll,parseTranscript,alignTranscript} from './engine.js';
+import {Player,get,put,putAll,saveWorkspace,parseTranscript,alignTranscript} from './engine.js';
 import {checkedTiming,mergeImportedTranscript} from './listen-data.js';
 import {PODCAST_API,PRIVATE_STUDY_HOST} from './runtime.js';
 
@@ -30,10 +30,11 @@ let library={},prefs={},episode,lane=-1,view='focus',resumeReady=false;
 let cloud,source,objectUrl,operation=0,lastWrite=0,seekChanged=false,fileRequest=0;
 let pdfDraft=null,updateRegistration,updateInProgress=false,importing=false,readingPdf=false;
 let translationJob,alignmentJob;
+let libraryState='loading',savedWorkspace={library:{},prefs:{}},saveQueue=Promise.resolve();
 const TEA_GUID='urn:bbc:podcast:p0pq6mng';
 const TEA_AUDIO='https://downloads.bbc.co.uk/learningenglish/realeasyenglish/261127_REE_tea_download.mp3';
 const BBC_COVER='./bbc-easy-english.png';
-const isImmersed=()=>prefs.immersive===true&&Boolean(episode?.lines?.length);
+const isImmersed=()=>prefs.immersive===true&&Boolean(episode);
 const readerView=()=>isImmersed()?'focus':view;
 
 function coverFor(item){
@@ -60,7 +61,19 @@ function paintEpisodeCovers(){
 }
 
 function persist(){
-  return putAll([['library',library],['prefs',prefs]]).then(()=>cloud?.schedule()).catch(()=>report('浏览器暂时无法保存学习进度。'));
+  if(libraryState!=='ready')return Promise.resolve(false);
+  const snapshot=structuredClone({library,prefs});
+  saveQueue=saveQueue.then(async()=>{
+    if(privateSite)await putAll([['library',snapshot.library],['prefs',snapshot.prefs]]);
+    else await saveWorkspace(savedWorkspace,snapshot);
+    savedWorkspace=snapshot;
+    cloud?.schedule();
+    return true;
+  }).catch(()=>{
+    report('浏览器暂时无法保存学习进度。');
+    return false;
+  });
+  return saveQueue;
 }
 function checkpoint(position,force=false){
   if(resumeReady)return savePosition(position,force);
@@ -168,6 +181,7 @@ function locateCurrent(){
   panel.scrollTop=current.offsetTop-(panel.clientHeight-current.offsetHeight)/2;
 }
 function focusSource(){
+  if(isImmersed())toggleImmersion();
   $('sources').open=true;
   (episode?$('pdfFile'):$('podcastUrl')).focus();
 }
@@ -414,8 +428,8 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
   const label=episode?.title||(episode?'播客精听':'导入节目');
   text('title',label);
   text('channel',episode?.show||'播客精听');
-  text('nowTitle',episode?label:'播客播放器');
-  text('nowChannel',episode?.show||(episode?'英语播客':'导入节目后播放'));
+  text('nowTitle',episode?label:'节目库');
+  text('nowChannel',episode?'节目库'+(episode.show?' · '+episode.show:''):'添加或恢复节目');
   const art=paintEpisodeCovers();
   if(navigator.mediaSession&&globalThis.MediaMetadata){
     try{
@@ -431,7 +445,6 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
   text('sourceDescription',lines.length?'已保存 '+lines.length+' 句':'');
   $('pdfFile').disabled=!episode;
   $('sources').open=!lines.length;
-  $('library').hidden=!Object.keys(library).length;
   if(!episode){audio.removeAttribute('src');audio.load();paintReader();return;}
   const stored=episode.local?await get('audio:'+episode.id):null;
   if(attempt!==opening)return;
@@ -507,17 +520,16 @@ function paintImmersion(){
   const hasTranscript=Boolean(episode?.lines?.length);
   const immersed=isImmersed();
   document.body.toggleAttribute('data-immersive',immersed);
-  $('immersion').hidden=!hasTranscript;
   $('immersion').setAttribute('aria-pressed',String(immersed));
-  text('immersionLabel',immersed?'退出专注':'专注');
+  text('immersionLabel',immersed?'退出专注':'专注模式');
   text('readingTitle',immersed?'专注精听':'精听');
-  $('focusProgress').hidden=!immersed;
-  $('sentencePause').hidden=!immersed;
+  $('focusProgress').hidden=!immersed||!hasTranscript;
+  $('sentencePause').hidden=!immersed||!hasTranscript;
   const pauseAtEnd=immersed&&prefs.pauseAtSentenceEnd===true;
   if(player.options.pauseAtEnd!==pauseAtEnd)player.configure({pauseAtEnd});
 }
 function toggleImmersion(){
-  if(!episode?.lines?.length)return;
+  if(!episode){void openLibrary('选择节目后即可开始专注。');return;}
   prefs.immersive=!prefs.immersive;
   report('');
   paintReader();
@@ -559,24 +571,123 @@ function addEpisodeChoice(item,description,choose){
   }
   button.onclick=choose;
   $('choices').append(button);
+  return button;
 }
-$('library').onclick=()=>{
-  openSheet('节目库','<div id="choices"></div>');
-  const items=Object.values(library).sort((first,second)=>
-    Number(second===episode)-Number(first===episode)||(second.positionAt||0)-(first.positionAt||0));
-  for(const item of items){
-    const description=[item.show,item===episode?'正在学习':null,item.position>0?'续听 '+clock(item.position):null].filter(Boolean).join(' · ');
-    addEpisodeChoice(item,description,async()=>{
-      $('sheet').close();
-      if(item===episode)return;
-      operation++;
-      prefs.last=item.id;
-      report('');
-      await selectEpisode(item);
-      await persist();
-    });
+$('library').onclick=()=>void openLibrary();
+
+async function refreshLibrary(){
+  if(privateSite||libraryState!=='ready')return;
+  await saveQueue;
+  const saved=await get('library')||{};
+  for(const [id,item] of Object.entries(saved)){
+    if(id===episode?.id)continue;
+    library[id]=item;
+    savedWorkspace.library[id]=structuredClone(item);
   }
-};
+}
+async function openLibrary(message=''){
+  openSheet('节目库','<p class="note" id="libraryMessage" role="status"></p>'+
+    '<input id="librarySearch" class="dialogInput" type="search" placeholder="搜索节目" aria-label="搜索节目" hidden>'+
+    '<div id="choices"></div><div class="sheetRow">'+
+    '<button type="button" class="primary" id="addFromLibrary">添加节目</button>'+
+    '<button type="button" class="option" id="restoreLibrary">恢复备份</button>'+
+    '<button type="button" class="option" id="saveLibraryBackup" hidden>备份节目库</button></div>');
+  const messageNode=$('libraryMessage');
+  messageNode.textContent=message||'正在读取节目库…';
+  $('restoreLibrary').onclick=openRecoverySheet;
+  $('addFromLibrary').onclick=()=>{
+    $('sheet').close();
+    if(isImmersed())toggleImmersion();
+    $('sources').open=true;
+    $('podcastUrl').focus();
+  };
+  await boot;
+  try{await refreshLibrary();}catch{message='暂时无法读取本机节目。可以重开节目库或恢复备份。';}
+  if($('libraryMessage')!==messageNode||!$('sheet').open)return;
+  const items=Object.values(library).sort((first,second)=>
+    Number(second.id===episode?.id)-Number(first.id===episode?.id)||(second.positionAt||0)-(first.positionAt||0));
+  const search=$('librarySearch');
+  search.hidden=items.length<2;
+  $('saveLibraryBackup').hidden=!items.length;
+  $('saveLibraryBackup').onclick=exportLibrary;
+  const paint=()=>{
+    const query=search.value.trim().toLocaleLowerCase();
+    const results=items.filter(item=>[item.title,item.show].some(field=>String(field||'').toLocaleLowerCase().includes(query)));
+    messageNode.textContent=message||(libraryState==='error'?'浏览器暂时无法读取节目资料。':
+      items.length?results.length?items.length+' 期节目':'没有匹配的节目。':
+      '当前浏览器的节目库为空。可添加链接，或从原设备导出备份后恢复。');
+    $('choices').replaceChildren();
+    for(const item of results){
+      const active=item.id===episode?.id;
+      const description=[item.show,active?'当前节目':null,item.position>0?'续听 '+clock(item.position):null].filter(Boolean).join(' · ');
+      const row=addEpisodeChoice(item,description,async()=>{
+        $('sheet').close();
+        if(active)return;
+        operation++;
+        prefs.last=item.id;
+        report('');
+        await selectEpisode(item);
+        await persist();
+      });
+      if(active)row.setAttribute('aria-current','true');
+    }
+  };
+  search.oninput=paint;
+  paint();
+}
+function exportLibrary(){
+  const blob=new Blob([JSON.stringify({version:1,episodes:Object.values(library),prefs:{last:prefs.last}})],
+    {type:'application/json'});
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);
+  link.download='English-Focus-节目备份.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+function openRecoverySheet(){
+  openSheet('恢复节目库','<p class="note">选择 English Focus 的备份文件，或粘贴以前导出的备份内容。资料保存在当前浏览器。</p>'+
+    '<label>备份文件<input id="backupFile" type="file" accept=".json,application/json"></label>'+
+    '<label>备份内容<textarea class="dialogInput" id="backupText" rows="4" placeholder="可粘贴备份内容"></textarea></label>'+
+    '<p class="note" id="backupStatus" role="status"></p><div class="sheetRow">'+
+    '<button type="button" class="primary" id="confirmBackup">恢复节目</button>'+
+    '<button type="button" class="option" id="backToLibrary">返回节目库</button></div>');
+  const confirm=$('confirmBackup');
+  $('backToLibrary').onclick=()=>void openLibrary();
+  confirm.onclick=async()=>{
+    const file=$('backupFile').files[0];
+    const typed=$('backupText').value.trim();
+    confirm.disabled=true;
+    try{
+      if(file?.size>16*1024*1024)throw Error('备份文件超过 16 MB。');
+      if(!file&&!typed)throw Error('请选择备份文件或粘贴备份内容。');
+      const {parseLibraryBackup,mergeLibraryBackup}=await import('./library-backup.js');
+      const imported=parseLibraryBackup(file?await file.text():typed);
+      await boot;
+      if(libraryState!=='ready')throw Error('浏览器存储暂不可用，原备份可稍后重新导入。');
+      await refreshLibrary();
+      const outcome=mergeLibraryBackup(library,imported);
+      const currentId=episode?.id;
+      Object.assign(library,outcome.library);
+      if(!episode&&outcome.selectedId){
+        prefs.last=outcome.selectedId;
+        await selectEpisode(library[outcome.selectedId]);
+      }else if(currentId&&library[currentId]!==episode){
+        const restored=library[currentId];
+        if(audio.paused)await selectEpisode(restored,{saveOutgoing:false});
+        else{
+          Object.assign(episode,restored,{position:episode.position,positionAt:episode.positionAt});
+          library[currentId]=episode;
+          player.lines=episode.lines;
+          paintReader();
+        }
+      }
+      const saved=await persist();
+      if(!saved)throw Error('浏览器未能保存恢复结果，请保留原备份后重试。');
+      void openLibrary('已恢复 '+outcome.added+' 期，补全 '+outcome.merged+' 期。');
+    }catch(error){if($('backupStatus'))text('backupStatus',error.message);}
+    finally{confirm.disabled=false;}
+  };
+}
 
 function findExisting(item){
   return Object.values(library).find(ep=>ep.id===item.id || item.guid&&item.guid===ep.guid || item.audio&&item.audio===ep.audio);
@@ -773,8 +884,10 @@ function showUpdate(){
 }
 
 const boot=Promise.all([get('library'),get('prefs')]).then(async ([localLibrary,localPrefs])=>{
-  library=localLibrary||{};
+  library=Object.assign(Object.create(null),localLibrary);
   prefs=localPrefs||{};
+  savedWorkspace=structuredClone({library,prefs});
+  libraryState='ready';
   view=prefs.readingView==='full'?'full':'focus';
   const initial=library[prefs.last]||Object.values(library)[0];
   await selectEpisode(initial);
@@ -800,5 +913,8 @@ const boot=Promise.all([get('library'),get('prefs')]).then(async ([localLibrary,
     cloud?.start();
     if(operation===originalOperation)hydrate();
   }
-}).catch(()=>report('浏览器存储暂不可用。请关闭隐私浏览后重试。'));
+}).catch(()=>{
+  libraryState='error';
+  report('浏览器存储暂不可用。请关闭隐私浏览后重试。');
+});
 void boot;
