@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>连接 English Focus</title>
+<style>
+  :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center; }
+  main { margin: 24px; }
+</style>
+</head>
+<body>
+<main><h1>English Focus</h1><p role="status">正在连接续听…</p><noscript>请启用 JavaScript 后重新打开续听链接。</noscript></main>
+<script type="module">
+const link = location.hash;
+const deadline = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function activateCurrentVersion() {
+  if (!('serviceWorker' in navigator)) return;
+  const workers = navigator.serviceWorker;
+  const registration = await workers.register('./sw.js', {updateViaCache:'none'});
+  const switched = new Promise(resolve => workers.addEventListener('controllerchange', resolve, {once:true}));
+  await registration.update().catch(() => {});
+  const worker = registration.installing;
+  if (worker && (worker.state === 'parsed' || worker.state === 'installing')) {
+    await Promise.race([new Promise(resolve => worker.addEventListener('statechange', () => {
+      if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') resolve();
+    })), deadline(4500)]);
+  }
+  if (registration.waiting) {
+    registration.waiting.postMessage({type:'activate-update'});
+    await Promise.race([switched, deadline(2800)]);
+  }
+}
+await Promise.race([activateCurrentVersion().catch(() => {}), deadline(8500)]);
+location.replace('./' + link);
+</script>
+</body>
+</html>

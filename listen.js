@@ -944,7 +944,7 @@ async function startDeviceSync(code){
   return true;
 }
 function makeDeviceLink(code){
-  const url=new URL('./',location.href);
+  const url=new URL('./connect.html',location.href);
   url.hash=new URLSearchParams({resume:code}).toString();
   return url.href;
 }
