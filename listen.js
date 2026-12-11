@@ -1,8 +1,9 @@
 import {Player,get,put,putAll,saveWorkspace,parseTranscript,alignTranscript} from './engine.js';
 import {checkedTiming,mergeImportedTranscript} from './listen-data.js';
-import {PODCAST_API,PRIVATE_STUDY_HOST} from './runtime.js';
+import * as runtime from './runtime.js';
 
 const $=id=>document.getElementById(id);
+const {PODCAST_API,PRIVATE_STUDY_HOST,RESUME_API=''}=runtime;
 const clock=value=>Number.isFinite(value)?Math.floor(value/60)+':'+String(Math.floor(value%60)).padStart(2,'0'):'–:––';
 const audio=$('audio');
 const panel=$('readingArea');
@@ -28,11 +29,13 @@ function canImport(id){return typeof id==='string'&&id.length<=2040&&!['__proto_
 
 let library={},prefs={},episode,lane=-1,view='focus',resumeReady=false;
 let cloud,source,objectUrl,operation=0,lastWrite=0,seekChanged=false,fileRequest=0;
+let deviceSync,deviceCode='',deviceStatus='';
 let pdfDraft=null,updateRegistration,updateInProgress=false,importing=false,readingPdf=false;
 let translationJob,alignmentJob;
 let libraryState='loading',savedWorkspace={library:{},prefs:{}},saveQueue=Promise.resolve();
 const TEA_GUID='urn:bbc:podcast:p0pq6mng';
 const TEA_AUDIO='https://downloads.bbc.co.uk/learningenglish/realeasyenglish/261127_REE_tea_download.mp3';
+const RESUME_EPISODE='bbc-tea';
 const BBC_COVER='./bbc-easy-english.png';
 const isImmersed=()=>prefs.immersive===true&&Boolean(episode);
 const readerView=()=>isImmersed()?'focus':view;
@@ -68,6 +71,7 @@ function persist(){
     else await saveWorkspace(savedWorkspace,snapshot);
     savedWorkspace=snapshot;
     cloud?.schedule();
+    deviceSync?.schedule();
     return true;
   }).catch(()=>{
     report('浏览器暂时无法保存学习进度。');
@@ -84,7 +88,12 @@ function savePosition(position,force=false){
   if(changed){episode.position=position;episode.positionAt=Date.now();}
   if(force||changed&&Date.now()-lastWrite>2000){
     lastWrite=Date.now();
-    return persist().then(()=>{if(force)void cloud?.flush()});
+    return persist().then(()=>{
+      if(force){
+        void cloud?.flush();
+        void deviceSync?.refresh();
+      }
+    });
   }
 }
 function paintSeek(position,duration){
@@ -117,8 +126,10 @@ audio.addEventListener('pause',()=>{if(resumeReady&&audio.readyState)checkpoint(
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden)checkpoint(audio.currentTime,true);
   else if(audio.paused)void cloud?.flush(true);
+  if(!document.hidden)void deviceSync?.refresh();
 });
 addEventListener('pagehide',()=>{if(!audio.paused)checkpoint(audio.currentTime,true)});
+addEventListener('online',()=>void deviceSync?.refresh());
 $('dismiss').onclick=()=>$('sheet').close();
 
 function transport(){
@@ -591,10 +602,12 @@ async function openLibrary(message=''){
     '<div id="choices"></div><div class="sheetRow">'+
     '<button type="button" class="primary" id="addFromLibrary">添加节目</button>'+
     '<button type="button" class="option" id="restoreLibrary">恢复备份</button>'+
+    (RESUME_API?'<button type="button" class="option" id="deviceLink">跨设备续听</button>':'')+
     '<button type="button" class="option" id="saveLibraryBackup" hidden>备份节目库</button></div>');
   const messageNode=$('libraryMessage');
   messageNode.textContent=message||'正在读取节目库…';
   $('restoreLibrary').onclick=openRecoverySheet;
+  if(RESUME_API)$('deviceLink').onclick=openDeviceSheet;
   $('addFromLibrary').onclick=()=>{
     $('sheet').close();
     if(isImmersed())toggleImmersion();
@@ -625,6 +638,7 @@ async function openLibrary(message=''){
         if(active)return;
         operation++;
         prefs.last=item.id;
+        prefs.lastAt=Date.now();
         report('');
         await selectEpisode(item);
         await persist();
@@ -702,6 +716,7 @@ async function useEpisode(item){
   if(found&&!address(found.cover)&&address(item.cover))found.cover=address(item.cover).href;
   library[entry.id]=entry;
   prefs.last=entry.id;
+  prefs.lastAt=Date.now();
   if(entry!==episode)await selectEpisode(entry);
   else{
     paintEpisodeCovers();
@@ -883,6 +898,86 @@ function showUpdate(){
   $('update').toggleAttribute('data-ready',true);
 }
 
+function showDeviceStatus(message){
+  deviceStatus=message;
+  if($('deviceStatus'))text('deviceStatus',message);
+}
+async function sendableWorkspace(){
+  await saveQueue;
+  const [records,settings]=await Promise.all([get('library'),get('prefs')]);
+  const {syncableEpisode}=await import('./device-sync.js');
+  const entry=records?.[RESUME_EPISODE];
+  const online=entry&&!entry.local?{[RESUME_EPISODE]:syncableEpisode(entry)}:{};
+  const last=online[RESUME_EPISODE]?RESUME_EPISODE:'';
+  return {version:1,library:online,last,lastAt:last===settings?.last?settings.lastAt||0:0};
+}
+async function applyDeviceWorkspace(incoming){
+  await saveQueue;
+  const {applySyncedEpisode}=await import('./device-sync.js');
+  const record=incoming.library[RESUME_EPISODE];
+  if(record&&!library[RESUME_EPISODE]?.local){
+    library[RESUME_EPISODE]=applySyncedEpisode(library[RESUME_EPISODE],record);
+  }
+  if(record&&(!episode||episode.id===RESUME_EPISODE)){
+    prefs.last=RESUME_EPISODE;
+    prefs.lastAt=incoming.lastAt;
+  }
+  const next=library[prefs.last]||episode||Object.values(library)[0];
+  if(next&&next!==episode)await selectEpisode(next,{saveOutgoing:false});
+  await persist();
+}
+async function startDeviceSync(code){
+  const {connectDevices}=await import('./device-sync.js');
+  const client=await connectDevices({
+    endpoint:RESUME_API,code,getState:sendableWorkspace,apply:applyDeviceWorkspace,report:showDeviceStatus,
+    canApply:()=>audio.paused&&!translationJob&&!alignmentJob&&!importing&&!readingPdf&&
+      (!$('sheet').open||Boolean($('devicePairCode'))),
+  });
+  const previous=deviceSync;
+  const priorCode=deviceCode;
+  const okay=await client.refresh();
+  if(!okay&&priorCode!==code){client.stop();return false;}
+  await put('device-resume-code',code);
+  previous?.stop();
+  deviceSync=client;
+  deviceCode=code;
+  return true;
+}
+function makeDeviceLink(code){
+  const url=new URL('./',location.href);
+  url.hash=new URLSearchParams({resume:code}).toString();
+  return url.href;
+}
+function openDeviceSheet(){
+  openSheet('跨设备续听','<p class="note">在另一台设备打开同一条私密续听链接，即可继续听《Talking about tea》。</p>'+
+    '<label>续听链接<input id="devicePairCode" class="dialogInput" type="text" autocomplete="off" spellcheck="false"></label>'+
+    '<p id="deviceStatus" class="note" role="status"></p><div class="sheetRow">'+
+    '<button id="pairDevice" type="button" class="primary">连接这台设备</button>'+
+    '<button id="copyDeviceLink" type="button" class="option" hidden>复制续听链接</button>'+
+    '<button id="backToLibrary" type="button" class="option">返回节目库</button></div>');
+  const field=$('devicePairCode');
+  field.placeholder='粘贴你的私密续听链接';
+  if(deviceCode)field.value=makeDeviceLink(deviceCode);
+  $('copyDeviceLink').hidden=!deviceCode;
+  $('copyDeviceLink').onclick=async()=>{
+    try{await navigator.clipboard.writeText(makeDeviceLink(deviceCode));showDeviceStatus('续听链接已复制');}
+    catch{field.focus();field.select();showDeviceStatus('链接已选中，可手动复制。');}
+  };
+  $('backToLibrary').onclick=()=>void openLibrary();
+  showDeviceStatus(deviceStatus);
+  const pair=$('pairDevice');
+  pair.onclick=async()=>{
+    pair.disabled=true;
+    try{
+      const {readDeviceCode}=await import('./device-sync.js');
+      const code=readDeviceCode(field.value);
+      if(!code)throw Error('请粘贴完整的续听链接。');
+      if(await startDeviceSync(code))openDeviceSheet();
+    }catch(error){showDeviceStatus(error.message);}
+    finally{pair.disabled=false;}
+  };
+}
+
 const boot=Promise.all([get('library'),get('prefs')]).then(async ([localLibrary,localPrefs])=>{
   library=Object.assign(Object.create(null),localLibrary);
   prefs=localPrefs||{};
@@ -917,4 +1012,21 @@ const boot=Promise.all([get('library'),get('prefs')]).then(async ([localLibrary,
   libraryState='error';
   report('浏览器存储暂不可用。请关闭隐私浏览后重试。');
 });
+if(RESUME_API&&!privateSite)void boot.then(async()=>{
+  if(libraryState!=='ready')return;
+  const fragment=location.hash;
+  const saved=await get('device-resume-code');
+  if(!saved&&!fragment.startsWith('#resume='))return;
+  const {readDeviceCode}=await import('./device-sync.js');
+  const pasted=readDeviceCode(fragment);
+  const code=pasted||readDeviceCode(saved);
+  if(!code)return;
+  deviceCode=pasted?'':code;
+  if(await startDeviceSync(code)){
+    if(pasted)history.replaceState(history.state,'',location.pathname+location.search);
+  }else if(pasted){
+    openDeviceSheet();
+    $('devicePairCode').value=makeDeviceLink(pasted);
+  }
+}).catch(()=>showDeviceStatus('暂时无法连接续听服务。'));
 void boot;

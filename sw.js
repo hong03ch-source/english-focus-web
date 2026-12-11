@@ -1,4 +1,4 @@
-const release = '2026.12.11-focus.7';
+const release = '2026.12.11-focus.8';
 const cacheName = 'english-focus-shell-' + release;
 const prefix = 'english-focus-shell-';
 const scope = self.registration.scope;
@@ -6,7 +6,7 @@ const page = new URL('./index.html',scope).href;
 const start = new URL(scope).pathname;
 const core = ['index.html','listen.css','listen.js','engine.js','runtime.js','listen-data.js','feed.js',
   'manifest.webmanifest','icon-192.png','icon-512.png','bbc-easy-english.png','merge-sync.js','library-backup.js'];
-const optional = ['pdf-transcript.js','vendor/pdfjs/pdf.min.mjs','vendor/pdfjs/pdf.worker.min.mjs','translate-worker.js','podcast-audio.js'];
+const optional = ['pdf-transcript.js','vendor/pdfjs/pdf.min.mjs','vendor/pdfjs/pdf.worker.min.mjs','translate-worker.js','podcast-audio.js','device-sync.js'];
 const allowed = new Set(core.concat(optional).map(name=>new URL(name,scope).href));
 
 self.addEventListener('install',event=>{
