@@ -59,15 +59,22 @@
       <div class="readerName"><h2 id="readingTitle">精听</h2><p id="cue" hidden></p></div>
       <progress id="focusProgress" value="0" max="1" aria-label="文稿句子进度" hidden></progress>
       <div class="segmented" role="group" aria-label="文稿视图" id="viewModes" hidden>
-        <button id="focusView" type="button" aria-pressed="true">定屏</button><button id="fullView" type="button" aria-pressed="false">全文</button>
+        <button id="segmentView" type="button" aria-pressed="true">语义段</button><button id="focusView" type="button" aria-pressed="false">逐句</button><button id="fullView" type="button" aria-pressed="false">全文</button>
       </div>
     </header>
     <div class="readingArea is-empty" id="readingArea" role="region" aria-labelledby="readingTitle">
       <div class="emptyArt podcastArt" aria-hidden="true" data-bbc><img alt="" src="./bbc-easy-english.png"></div>
       <div class="emptyContent"><h3>开始精听</h3><p>导入播客链接，再添加这期的 PDF 文稿。</p></div>
     </div>
+    <div id="unitMeter" class="unitMeter" hidden>
+      <progress id="unitProgress" value="0" max="1" aria-label="当前学习片段进度"></progress><span id="unitProgressTime"></span>
+    </div>
     <div class="readerFoot" id="readerFoot" hidden>
-      <button id="bilingual" class="toolButton language" type="button" aria-pressed="true" hidden><span class="symbol" aria-hidden="true">文</span><span>双语</span></button>
+      <div class="segmented textModes" id="textModes" role="group" aria-label="文字显示">
+        <button id="listenText" type="button" aria-pressed="false">盲听</button><button id="englishText" type="button" aria-pressed="true">英文</button><button id="bilingual" type="button" aria-pressed="false">双语</button>
+      </div>
+      <button id="playUnit" class="toolButton" type="button" hidden>播放本段</button>
+      <button id="editSegments" class="toolButton" type="button" aria-haspopup="dialog" hidden>调整分组</button>
       <button id="expandSentence" class="toolButton" type="button" aria-haspopup="dialog" hidden>展开双语</button>
       <button id="sentencePause" class="toolButton" type="button" aria-pressed="false" hidden>句末暂停</button>
       <button id="locate" class="toolButton" type="button" hidden>定位本句</button>

@@ -65,6 +65,8 @@ export function mergeDeviceState(before,local,remote){
         else delete merged[field];
       }
     }
+    const plan=recentSegmentPlan(item,online);
+    if(plan)merged.segmentPlan=plan;
     library[id]=merged;
   }
   const activity=state=>Math.max(state.lastAt||0,state.library[state.last]?.positionAt||0);
@@ -81,11 +83,16 @@ export function readSyncedFocus(value){
 }
 
 const sharedFields=['id','title','show','guid','audio','cover','duration','position','positionAt','resumeCue','pdfName'];
-const sharedLineFields=['text','zh','speaker','start','end','confidence','zhSource'];
+const sharedLineFields=['id','text','zh','speaker','start','end','confidence','zhSource','paragraph'];
 const selectFields=(object,fields)=>Object.fromEntries(fields
   .filter(field=>Object.hasOwn(object,field)).map(field=>[field,object[field]]));
 export function syncableEpisode(item){
-  return {...selectFields(item,sharedFields),lines:(item.lines||[]).map(line=>selectFields(line,sharedLineFields))};
+  const plan=item.segmentPlan?.editedAt>0?item.segmentPlan:undefined;
+  return {...selectFields(item,sharedFields),...(plan?{segmentPlan:plan}:{}),lines:(item.lines||[]).map(line=>selectFields(line,sharedLineFields))};
+}
+function recentSegmentPlan(first,second){
+  const a=first.segmentPlan,b=second.segmentPlan;
+  return a&&(!b||(a.editedAt||0)>(b.editedAt||0))?a:b;
 }
 export function applySyncedEpisode(previous,next){
   if(!previous)return next;
@@ -97,6 +104,8 @@ export function applySyncedEpisode(previous,next){
     observed.get(key).push(line);
   }
   const result={...previous,...next,lines:next.lines.map(line=>({...observed.get(lineKey(line))?.shift(),...line}))};
+  const plan=recentSegmentPlan(previous,next);
+  if(plan)result.segmentPlan=plan;
   if(!next.resumeCue&&next.positionAt!==previous.positionAt)delete result.resumeCue;
   return result;
 }

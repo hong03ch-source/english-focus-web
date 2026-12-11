@@ -71,6 +71,9 @@ export class Player {
     this.lines = [];
     this.index = -1;
     this.repeat = 1;
+    this.range = null;
+    this.rangeEnded = false;
+    this.playAttempt = 0;
     this.options = {mode:'episode', repeats:3, rate:1, pauseSeconds:0, pauseRatio:0, pauseAtEnd:false,restartOnEnd:true,a:null,b:null,skip:[]};
     this.abort = new AbortController();
     for (const event of ['play','pause','timeupdate','ended','error','loadedmetadata','seeked','waiting','playing']) {
@@ -85,6 +88,7 @@ export class Player {
   }
   load(src, lines = [], {position=0,rate=1,preload='metadata'}={}) {
     this.pause();
+    this.clearRange(false);
     this.held = null;
     this.index = -1;
     this.repeat = 1;
@@ -104,6 +108,7 @@ export class Player {
     Object.assign(this.options, options);
     if (this.options.mode !== 'episode' || !this.options.pauseAtEnd) this.held = null;
     this.audio.preservesPitch = true;
+    if ('webkitPreservesPitch' in this.audio) this.audio.webkitPreservesPitch = true;
     this.audio.playbackRate = bound(Number(this.options.rate)||1,0.5,2);
     if ('mode' in options || 'repeats' in options) this.repeat = 1;
     this.emit();
@@ -111,22 +116,26 @@ export class Player {
   state() {
     const audio = this.audio;
     return {index:this.index,position:audio.currentTime||0,duration:Number.isFinite(audio.duration)?audio.duration:0,
-      playing:!audio.paused && !audio.ended,rate:audio.playbackRate,repeat:this.repeat,waiting:!!this.waitTimer,held:!!this.held};
+      playing:!audio.paused && !audio.ended,rate:audio.playbackRate,repeat:this.repeat,waiting:!!this.waitTimer,held:!!this.held,
+      range:this.range,rangeEnded:this.rangeEnded};
   }
   emit() { this.callbacks.onState?.(this.state()); }
   stats(values) { this.callbacks.onStats?.({seconds:0, completed:0,repeats:0,practiced:null,...values}); }
   cancelWait() { clearTimeout(this.waitTimer); this.waitTimer = null; }
   async play() {
     this.cancelWait();
+    const attempt=++this.playAttempt;
     if(this.deferredSource){
       this.audio.src=this.deferredSource;
       this.deferredSource=null;
     }
+    const position=this.pending??this.audio.currentTime;
+    if(this.range&&(this.rangeEnded||position<this.range.start||position>=this.rangeEnd()))this.seek(this.range.start);
     if (this.held) this.seek(this.held.resumeAt);
     try { await this.audio.play(); }
-    catch(error) { if(error.name !== 'AbortError') this.callbacks.onError?.('无法播放音频。请检查网络、音频授权或重新选择本地文件。'); }
+    catch(error) { if(attempt===this.playAttempt&&error.name !== 'AbortError') this.callbacks.onError?.('无法播放音频。请检查网络、音频授权或重新选择本地文件。'); }
   }
-  pause() { this.cancelWait(); this.audio.pause(); this.emit(); }
+  pause() { this.playAttempt++; this.cancelWait(); this.audio.pause(); this.emit(); }
   select(index) {
     if (index === this.index) return;
     this.index = index;
@@ -142,12 +151,47 @@ export class Player {
     if (!Number.isFinite(time)) return;
     this.cancelWait();
     this.held = null;
-    const target = bound(time,0,Number.isFinite(this.audio.duration)?this.audio.duration:Infinity);
+    const duration=this.audio.readyState&&Number.isFinite(this.audio.duration)?this.audio.duration:Infinity;
+    const target = bound(time,0,duration);
+    if(this.range&&(target<this.range.start||target>=this.rangeEnd()))this.clearRange(false);
+    this.rangeEnded=false;
     if (!this.audio.readyState) this.pending = target;
-    else this.audio.currentTime = target;
+    else{
+      this.pending=null;
+      this.audio.currentTime = target;
+    }
     this.lastPosition = target;
     this.select(this.find(target));
     this.emit();
+  }
+  rangeEnd(range=this.range) {
+    const duration=this.audio.readyState&&Number.isFinite(this.audio.duration)?this.audio.duration:Infinity;
+    return Math.min(range?.end??Infinity,duration);
+  }
+  setRange(range,{loop=false,notify=true}={}) {
+    if(!range||!Number.isFinite(range.start)||range.start<0||
+      (range.end!==null&&!Number.isFinite(range.end))||this.rangeEnd(range)<=range.start)return false;
+    this.cancelWait();
+    this.held=null;
+    if(!this.range||this.range.start!==range.start||this.range.end!==range.end){
+      this.rangeEnded=false;
+      this.repeat=1;
+    }
+    this.range={start:range.start,end:range.end,loop:Boolean(loop)};
+    if(notify)this.emit();
+    return true;
+  }
+  playRange(range,{loop=false,play=true,position=range?.start}={}) {
+    if(!this.setRange(range,{loop,notify:false}))return false;
+    this.seek(Number.isFinite(position)&&position>=range.start&&position<this.rangeEnd()?position:range.start);
+    if(play)void this.play();
+    return true;
+  }
+  clearRange(notify=true) {
+    if(!this.range)return;
+    this.range=null;
+    this.rangeEnded=false;
+    if(notify)this.emit();
   }
   sentence(index, play = true) {
     const line = this.lines[index];
@@ -163,6 +207,11 @@ export class Player {
   event(event) {
     const audio = this.audio;
     if (event === 'loadedmetadata') {
+      if(this.range&&this.rangeEnd()<=this.range.start){
+        this.clearRange(false);
+        this.pending=null;
+        this.pause();
+      }
       if(this.pending != null) {const time = this.pending; this.pending = null; this.seek(time);}
       audio.playbackRate = this.options.rate;
     }
@@ -189,11 +238,26 @@ export class Player {
   }
   tick(ended=false) {
     const audio = this.audio;
-    if(this.waitTimer || this.held || audio.seeking || (!ended && audio.paused)) return;
+    if(this.waitTimer || this.held || this.rangeEnded || audio.seeking || (!ended && audio.paused)) return;
     const t = audio.currentTime, now = performance.now(), opts = this.options;
     const wall = (now-this.lastWall)/1000, media = (t-this.lastPosition)/audio.playbackRate;
     if (media > 0 && wall >= 0 && media < wall+0.5) this.stats({seconds:Math.min(media,wall)});
     this.lastWall = now; this.lastPosition = t;
+    if(this.range){
+      const end=this.rangeEnd();
+      if(ended||t>=end){
+        if(this.range.loop){
+          this.repeat++;
+          this.stats({repeats:1});
+          this.again(this.range.start,-1,0);
+        }else{
+          this.rangeEnded=true;
+          if(Number.isFinite(end)&&Math.abs(t-end)>.001)audio.currentTime=end;
+          this.pause();
+        }
+      }else this.select(this.find(t));
+      return;
+    }
     if (opts.mode === 'ab' && Number.isFinite(opts.a) && Number.isFinite(opts.b) && opts.b > opts.a && (t >= opts.b || t < opts.a)) {
       this.repeat++; this.stats({repeats:1}); this.again(opts.a,-1,0); return;
     }

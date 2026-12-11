@@ -56,6 +56,20 @@ function combineEpisode(saved,incoming){
   if(!saved.position||Number(incoming.positionAt||0)>Number(saved.positionAt||0)){
     adopted.position=incoming.position;
     if(incoming.positionAt)adopted.positionAt=incoming.positionAt;
+    if(incoming.resumeCue)adopted.resumeCue=incoming.resumeCue;
+    else delete adopted.resumeCue;
+  }
+  const plan=incoming.segmentPlan;
+  if(Array.isArray(plan?.groups)&&(plan.editedAt||0)>(adopted.segmentPlan?.editedAt||-1)&&incoming.lines.length===adopted.lines?.length){
+    const ids=new Map();
+    adopted.lines=adopted.lines.map((line,i)=>{
+      const importedId=incoming.lines[i].id;
+      if(!importedId)return line;
+      ids.set(importedId,line.id||importedId);
+      return line.id?line:{...line,id:importedId};
+    });
+    adopted.segmentPlan={...plan,groups:plan.groups.filter(group=>Array.isArray(group?.sentenceIds))
+      .map(group=>({...group,sentenceIds:group.sentenceIds.map(id=>ids.get(id)||id)}))};
   }
   return adopted;
 }
