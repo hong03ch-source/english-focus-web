@@ -71,7 +71,7 @@ export class Player {
     this.lines = [];
     this.index = -1;
     this.repeat = 1;
-    this.options = {mode:'episode', repeats:3, rate:1, pauseSeconds:0, pauseRatio:0, pauseAtEnd:false,a:null,b:null,skip:[]};
+    this.options = {mode:'episode', repeats:3, rate:1, pauseSeconds:0, pauseRatio:0, pauseAtEnd:false,restartOnEnd:true,a:null,b:null,skip:[]};
     this.abort = new AbortController();
     for (const event of ['play','pause','timeupdate','ended','error','loadedmetadata','seeked','waiting','playing']) {
       audio.addEventListener(event, () => this.event(event), {signal:this.abort.signal});
@@ -79,7 +79,7 @@ export class Player {
     if (globalThis.navigator?.mediaSession) {
       const actions = {play:()=>this.play(),pause:()=>this.pause(),previoustrack:()=>this.step(-1),nexttrack:()=>this.step(1),seekto:e=>this.seek(e.seekTime),seekforward:e=>this.seek(audio.currentTime+(e.seekOffset||10)),seekbackward:e=>this.seek(audio.currentTime-(e.seekOffset||10))};
       for (const [name,handler] of Object.entries(actions)) {
-        try {navigator.mediaSession.setActionHandler(name, handler);} catch {}
+        try {navigator.mediaSession.setActionHandler(name, callbacks.mediaActions?.[name] ?? handler);} catch {}
       }
     }
   }
@@ -215,7 +215,11 @@ export class Player {
       this.again(this.lines[next].start,next,delay);
       return;
     }
-    if(ended) {this.stats({completed:1});this.again(0,-1,0);return;}
+    if(ended) {
+      this.stats({completed:1});
+      if(opts.restartOnEnd)this.again(0,-1,0);
+      return;
+    }
     this.select(this.find(t));
   }
   destroy() { this.pause(); clearInterval(this.timer); this.abort.abort(); }

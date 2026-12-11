@@ -1,4 +1,4 @@
-const release = '2026.12.11-focus.11';
+const release = '2026.12.11-focus.12';
 const cacheName = 'english-focus-shell-' + release;
 const prefix = 'english-focus-shell-';
 const scope = self.registration.scope;

@@ -94,6 +94,7 @@
     <button id="repeat" class="control repeat" type="button" aria-label="本句复读" title="本句复读" aria-pressed="false" disabled><span class="symbol repeatGlyph" aria-hidden="true">↻</span></button>
   </div>
   <div class="seekRow"><time id="elapsed">0:00</time><input id="seek" type="range" min="0" max="1" value="0" step=".05" aria-label="播放位置" disabled><time id="duration">–:––</time></div>
+  <p id="playerNotice" class="visuallyHidden" role="status"></p>
 </footer>
 <dialog id="sheet" aria-labelledby="sheetTitle"><div class="sheetHead"><h2 id="sheetTitle" tabindex="-1" autofocus></h2><button id="dismiss" class="utility" type="button" aria-label="关闭">×</button></div><div id="sheetBody"></div></dialog>
 <audio id="audio" preload="none"></audio>
