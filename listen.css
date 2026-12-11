@@ -338,6 +338,10 @@ dialog::backdrop { background: #101e165d; }
 #sheetBody label { font-size: 13px; color: var(--muted); display: grid; gap: 5px; }
 #sheetBody input[type=file] { width: 100%; min-height: 44px; font-size: 14px; }
 #backupText { padding-block: 8px; line-height: 1.45; resize: vertical; }
+#reviewDetails { border: 1px solid var(--line); border-radius: var(--radius-control); padding-inline: 12px; }
+#reviewDetails summary { cursor: pointer; min-height: 44px; line-height: 44px; font-size: var(--text-ui); color: var(--accent); }
+.reviewFields { display: grid; gap: var(--space-2); padding-bottom: var(--space-2); }
+.reviewFields textarea { padding-block: 8px; line-height: 1.5; resize: vertical; }
 #choices [aria-current=true] { background: var(--tint); border-color: var(--accent); }
 #pdfExample, #editSentence { font: 500 23px/1.2 var(--type); background: var(--tint); padding: 14px; border-radius: 13px; overflow-wrap: anywhere; }
 .sheetRow { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -356,10 +360,19 @@ dialog::backdrop { background: #101e165d; }
 .choiceTitle, .choiceMeta { display: block; }
 .choiceTitle { font-size: 14px; line-height: 1.32; font-weight: 660; }
 .choiceMeta { color: var(--muted); font-size: 12px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.libraryFilters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(70px, auto) minmax(90px, auto); gap: 6px; }
+.libraryFilters .dialogInput { min-width: 0; }
+.libraryRow { display: grid; grid-template-columns: minmax(0, 1fr) 44px auto; align-items: center; gap: 5px; }
+.libraryRow .episodeChoice { padding-inline: 8px; }
+.libraryProgress { display: block; width: min(100%, 160px); height: 4px; margin-top: 6px; accent-color: var(--accent); }
+.favoriteEpisode { padding-inline: 0; font-size: 20px; text-align: center; }
+.manageEpisode { padding-inline: 8px; min-width: 44px; text-align: center; }
+.destructive[data-confirm] { border-color: currentColor; color: var(--error); }
 @media (min-width: 660px) {
   :root { --dock-space: 116px; --stage-size: clamp(280px, 50svh, 520px); }
   .setup { padding: var(--space-4); }
   .sourceBody { grid-template-columns: minmax(0, 1fr) minmax(0, .65fr); align-items: end; }
+  .sourceBody .import { grid-column: 1 / -1; }
   .player {
     grid-template: "now controls" auto "seek seek" auto / minmax(110px, 1fr) auto; gap: 0 14px;
   }
@@ -381,6 +394,10 @@ dialog::backdrop { background: #101e165d; }
   .readingArea.is-segment { max-height: clamp(224px, 43svh, 415px); }
   .emptyArt { max-width: 107px; }
   dialog { margin: auto auto max(12px, env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 365px) {
+  .libraryFilters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .libraryFilters input { grid-column: 1 / -1; }
 }
 @media (max-width: 990px) {
   body:not([data-immersive]) #workspace[data-stage=reading] .setup:has(#sources:not([open])) { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 8px 10px; }

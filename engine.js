@@ -35,7 +35,7 @@ export const putAll = entries => operation('readwrite', store => {
 
 // Read and write in the same transaction so another tab's imports never disappear
 // when this tab saves a playback position or a view preference.
-export async function saveWorkspace(before,after){
+export async function saveWorkspace(before,after,{media,removeId,restoreIds=[]}={}){
   const db=await openDatabase();
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('items','readwrite');
@@ -45,15 +45,26 @@ export async function saveWorkspace(before,after){
     prefsRequest.onsuccess=()=>{
       const library=Object.assign(Object.create(null),libraryRequest.result);
       const prefs={...prefsRequest.result};
+      const removed=Object.assign(Object.create(null),prefs.removedEpisodes);
+      if(removeId){
+        removed[removeId]=true;
+        delete library[removeId];
+        store.delete('audio:'+removeId);
+      }
+      for(const id of restoreIds)delete removed[id];
       for(const [id,item] of Object.entries(after.library)){
+        if(removed[id])continue;
         const prior=before.library[id];
-        if(sameValue(prior,item))continue;
         const current=library[id];
+        if(sameValue(prior,item)&&(current||!restoreIds.includes(id)))continue;
         library[id]=current?mergeRecords('episode:'+id,prior||{},item,current).value:item;
       }
       for(const [key,value] of Object.entries(after.prefs)){
-        if(!sameValue(before.prefs[key],value))prefs[key]=value;
+        if(key!=='removedEpisodes'&&!sameValue(before.prefs[key],value))prefs[key]=value;
       }
+      if(removed[prefs.last])delete prefs.last;
+      if(removeId||restoreIds.length)prefs.removedEpisodes=removed;
+      if(media&&!removed[media.id])store.put(media.blob,'audio:'+media.id);
       store.put(library,'library');
       store.put(prefs,'prefs');
     };
@@ -141,11 +152,25 @@ export class Player {
     this.index = index;
     this.callbacks.onSentence?.(index);
   }
+  get lines(){return this.transcript;}
+  set lines(lines){
+    this.transcript=lines;
+    let latestEnd=0;
+    this.timeline=lines.map((line,index)=>({line,index})).filter(({line})=>timed(line))
+      .sort((a,b)=>a.line.start-b.line.start||b.index-a.index)
+      .map(entry=>({...entry,endThrough:latestEnd=Math.max(latestEnd,entry.line.end)}));
+  }
   find(time) {
-    // Null timestamps from unaligned official text are never seek targets.
-    const current = this.lines[this.index];
-    if(timed(current) && time >= current.start && time < current.end) return this.index;
-    return this.lines.findIndex(line => timed(line) && time >= line.start && time < line.end);
+    let low=0,high=this.timeline.length;
+    while(low<high){
+      const mid=(low+high)>>>1;
+      if(this.timeline[mid].line.start<=time)low=mid+1;
+      else high=mid;
+    }
+    for(let i=low-1;i>=0&&this.timeline[i].endThrough>time;i--){
+      if(this.timeline[i].line.end>time)return this.timeline[i].index;
+    }
+    return -1;
   }
   seek(time) {
     if (!Number.isFinite(time)) return;
@@ -328,7 +353,7 @@ export class Recorder {
 const words = text => String(text||'').trim().split(/\s+/).filter(Boolean);
 const norm = word => word.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'');
 const stamp = value => value.replace(',','.').split(':').reduce((sum,v)=>sum*60+Number(v),0);
-export function parseTranscript(input) {
+export function parseTranscript(input,{preserveOrder=false}={}) {
   const source = String(input).replace(/^\uFEFF/,'').replace(/\r/g,'').trim();
   const cues = [];
   if(source.includes('-->') || /^WEBVTT/.test(source)) {
@@ -337,12 +362,14 @@ export function parseTranscript(input) {
       const rows = block.trim().split('\n'), i = rows.findIndex(row=>timing.test(row));
       if(i<0) continue;
       const [,from,to] = rows[i].match(timing);
-      const text = rows.slice(i+1).join(' ').replace(/<[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim();
-      const cue = {start:stamp(from),end:stamp(to),text};
+      const payload = rows.slice(i+1).join(' ');
+      const speaker=payload.match(/^<v(?:\.[^\s>]+)?\s+([^>]+)>/)?.[1]?.trim();
+      const text = payload.replace(/<[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim();
+      const cue = {start:stamp(from),end:stamp(to),text,...(speaker?{speaker}:{})};
       if(text && timed(cue)) cues.push(cue);
     }
     if(!cues.length) throw new Error('字幕中没有可读取的有效时间区间');
-    return cues.sort((a,b)=>a.start-b.start);
+    return preserveOrder?cues:cues.sort((a,b)=>a.start-b.start);
   }
   const splitter = globalThis.Intl?.Segmenter && new Intl.Segmenter('en',{granularity:'sentence'});
   return source.split(/\n+/).flatMap(row => splitter?Array.from(splitter.segment(row),s=>s.segment):row.split(/(?<=[.!?])\s+/))

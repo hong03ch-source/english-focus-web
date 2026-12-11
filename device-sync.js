@@ -97,13 +97,23 @@ function recentSegmentPlan(first,second){
 export function applySyncedEpisode(previous,next){
   if(!previous)return next;
   const observed=new Map();
+  const byId=new Map();
   const lineKey=line=>JSON.stringify([line.text,line.speaker||'']);
   for(const line of previous.lines||[]){
     const key=lineKey(line);
     if(!observed.has(key))observed.set(key,[]);
     observed.get(key).push(line);
+    if(line.id)byId.set(line.id,line);
   }
-  const result={...previous,...next,lines:next.lines.map(line=>({...observed.get(lineKey(line))?.shift(),...line}))};
+  const used=new Set();
+  const lines=next.lines.map(line=>{
+    const matches=observed.get(lineKey(line));
+    while(matches?.length&&used.has(matches[0]))matches.shift();
+    const prior=(line.id&&byId.get(line.id))||matches?.shift();
+    if(prior)used.add(prior);
+    return {...prior,...line};
+  });
+  const result={...previous,...next,lines};
   const plan=recentSegmentPlan(previous,next);
   if(plan)result.segmentPlan=plan;
   if(!next.resumeCue&&next.positionAt!==previous.positionAt)delete result.resumeCue;

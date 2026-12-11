@@ -44,9 +44,15 @@
           <div class="linkRow"><input id="podcastUrl" type="url" inputmode="url" enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="播客、RSS 或音频链接" aria-describedby="importStatus"><button type="submit" class="primary" id="resolve">导入</button></div>
           <p id="importStatus" class="status sourceStatus" role="status"></p>
         </form>
+        <div class="fileSource">
+          <label class="pdfButton" for="audioFile"><span class="symbol document" aria-hidden="true"></span><span class="pdfText"><strong>导入本地音频</strong><small>MP3、M4A、WAV 等</small></span><span class="symbol plus" aria-hidden="true"></span>
+            <input id="audioFile" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac,.webm" aria-label="导入本地音频" aria-describedby="audioStatus">
+          </label>
+          <p id="audioStatus" class="status sourceStatus" role="status"></p>
+        </div>
         <div>
-          <label class="pdfButton" for="pdfFile"><span class="symbol document" aria-hidden="true"></span><span class="pdfText"><strong id="pdfLabel">选择 PDF 文稿</strong><small id="pdfHint">导入节目后可添加</small></span><span class="symbol plus" aria-hidden="true"></span>
-            <input id="pdfFile" type="file" accept="application/pdf,.pdf" aria-label="选择 PDF 文稿" aria-describedby="pdfHint pdfStatus" disabled>
+          <label class="pdfButton" for="pdfFile"><span class="symbol document" aria-hidden="true"></span><span class="pdfText"><strong id="pdfLabel">选择文稿</strong><small id="pdfHint">导入节目后可添加</small></span><span class="symbol plus" aria-hidden="true"></span>
+            <input id="pdfFile" type="file" accept=".pdf,.txt,.srt,.vtt,application/pdf,text/plain,text/vtt" aria-label="选择文稿" aria-describedby="pdfHint pdfStatus" disabled>
           </label>
           <p id="pdfStatus" class="status sourceStatus" role="status"></p>
         </div>
@@ -69,13 +75,14 @@
     </header>
     <div class="readingArea is-empty" id="readingArea" role="region" aria-labelledby="readingTitle">
       <div class="emptyArt podcastArt" aria-hidden="true" data-bbc><img alt="" src="./bbc-easy-english.png"></div>
-      <div class="emptyContent"><h3>开始精听</h3><p>导入播客链接，再添加这期的 PDF 文稿。</p></div>
+      <div class="emptyContent"><h3>开始精听</h3><p>导入播客链接或音频，再添加这期的文稿。</p></div>
     </div>
     <div id="unitMeter" class="unitMeter" hidden>
       <progress id="unitProgress" value="0" max="1" aria-label="当前学习片段进度"></progress><span id="unitProgressTime"></span>
     </div>
     <div class="readerFoot" id="readerFoot" hidden>
       <button id="playUnit" class="toolButton" type="button" hidden>播放本段</button>
+      <button id="loopSettings" class="toolButton" type="button" aria-haspopup="dialog" hidden>A–B 循环</button>
       <button id="editSegments" class="toolButton" type="button" aria-haspopup="dialog" hidden>调整分组</button>
       <button id="expandSentence" class="toolButton" type="button" aria-haspopup="dialog" hidden>展开双语</button>
       <button id="sentencePause" class="toolButton" type="button" aria-pressed="false" hidden>句末暂停</button>

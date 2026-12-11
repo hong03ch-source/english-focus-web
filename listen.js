@@ -1,5 +1,5 @@
 import {Player,get,put,putAll,saveWorkspace,parseTranscript,alignTranscript} from './engine.js';
-import {checkedTiming,mergeImportedTranscript} from './listen-data.js';
+import {checkedTiming,mergeImportedTranscript,reviewedLine,transcriptIssues} from './listen-data.js';
 import {sameValue} from './merge-sync.js';
 import {editSegments,prepareSegments,segmentTimeline} from './segments.js';
 import * as runtime from './runtime.js';
@@ -52,7 +52,7 @@ let studySegments=[],segmentOwners=[],renderedSegment,finishedRange;
 let cloud,source,objectUrl,operation=0,lastWrite=0,seekChanged=false,fileRequest=0;
 let deviceSync,deviceCode='',deviceStatus='';
 let storedDeviceCode='';
-let pdfDraft=null,updateRegistration,updateInProgress=false,importing=false,readingPdf=false;
+let pdfDraft=null,updateRegistration,updateInProgress=false,importing=false,readingPdf=false,readingAudio=false;
 let activeController=navigator.serviceWorker?.controller,updateInAnotherTab=false;
 let translationJob,alignmentJob;
 let libraryState='loading',savedWorkspace={library:{},prefs:{}},saveQueue=Promise.resolve();
@@ -64,8 +64,8 @@ const RESUME_EPISODE='bbc-tea';
 const BBC_COVER='./bbc-easy-english.png';
 const isImmersed=()=>prefs.immersive===true&&Boolean(episode);
 const readerView=()=>isImmersed()&&view==='full'?(prefs.focusedView==='segment'?'segment':'focus'):view;
-const textMode=()=>['listen','english','bilingual'].includes(prefs.textMode)?prefs.textMode:
-  prefs.bilingual===true?'bilingual':'english';
+const textMode=()=>[episode?.displayMode,prefs.textMode].find(mode=>['listen','english','bilingual'].includes(mode))||
+  (prefs.bilingual===true?'bilingual':'english');
 const inSegmentView=()=>readerView()==='segment';
 const currentSegment=()=>studySegments[segmentOwners[lane]];
 
@@ -111,12 +111,13 @@ function paintEpisodeCovers(){
   return art;
 }
 
-function persist(){
+function persist(options){
   if(libraryState!=='ready')return Promise.resolve(false);
   const snapshot=structuredClone({library,prefs});
   saveQueue=saveQueue.then(async()=>{
-    if(privateSite)await putAll([['library',snapshot.library],['prefs',snapshot.prefs]]);
-    else await saveWorkspace(savedWorkspace,snapshot);
+    if(privateSite&&!options&&!Object.keys(snapshot.prefs.removedEpisodes||{}).length)
+      await putAll([['library',snapshot.library],['prefs',snapshot.prefs]]);
+    else await saveWorkspace(savedWorkspace,snapshot,options);
     savedWorkspace=snapshot;
     cloud?.schedule();
     deviceSync?.schedule();
@@ -134,15 +135,18 @@ function savePosition(position,force=false,exact=false){
   if(!episode||!Number.isFinite(position))return;
   const line=episode.lines?.[lane];
   const previous=episode.resumeCue;
-  const cueChanged=line&&(previous?.index!==lane||previous.text!==line.text||previous.speaker!==(line.speaker||''));
+  const segmentId=currentSegment()?.id;
+  const cueChanged=line&&(previous?.index!==lane||previous.lineId!==line.id||previous.text!==line.text||previous.speaker!==(line.speaker||'')||previous.segmentId!==segmentId);
   const changed=cueChanged||Math.abs((episode.position||0)-position)>(exact?0:.12);
   if(changed){
     episode.position=position;
     episode.positionAt=Math.max(Date.now(),(episode.positionAt||0)+1);
-    if(line)episode.resumeCue={index:lane,text:line.text,speaker:line.speaker||''};
+    if(line)episode.resumeCue={index:lane,text:line.text,speaker:line.speaker||'',lineId:line.id,...(segmentId?{segmentId}:{})};
     else delete episode.resumeCue;
   }
-  if(force||changed&&Date.now()-lastWrite>2000){
+  const stored=savedWorkspace.library[episode.id];
+  const dirty=stored?.positionAt!==episode.positionAt;
+  if(dirty&&(force||Date.now()-lastWrite>10000)){
     lastWrite=Date.now();
     return persist().then(saved=>{
       if(force&&saved){
@@ -151,6 +155,9 @@ function savePosition(position,force=false,exact=false){
       }
       return saved;
     });
+  }else if(force){
+    void deviceSync?.flush();
+    return saveQueue;
   }
 }
 function paintSeek(position,duration){
@@ -200,7 +207,7 @@ const player=new Player(audio,{
     const ended=Boolean(source&&!clipEnded&&!state.playing&&isComplete(position,duration));
     const held=Boolean(source&&!clipEnded&&!ended&&state.held);
     const feedback=clipEnded?'片段已播完，播放可重听。':ended?'节目已播完，播放可从头重听。':held?'句末已暂停，播放可继续下一句。':'';
-    const loopNotice=state.range?.loop?'片段循环':player.options.mode==='sentence'&&!state.range?'单句循环':'';
+    const loopNotice=state.range?.loop?episode?.loop?.mode==='ab'?'A–B 循环':'片段循环':player.options.mode==='sentence'&&!state.range?'单句循环':'';
     text('nowChannel',clipEnded?'片段已播完 · 可重听':ended?'已播完 · 可重听':held?'句末已暂停':loopNotice||nowSubtitle);
     text('playerNotice',feedback);
     $('play').toggleAttribute('data-playing',state.playing);
@@ -217,7 +224,7 @@ const player=new Player(audio,{
     transport();
   },
   onSentence(index){if(index>=0&&index!==lane){lane=index;paintSelection();followCurrent();}},
-  onError(){if(episode&&source)report('音频暂时无法播放，请检查网络或重新导入公开音频链接。')}
+  onError(){if(episode&&source)report(episode.local?'这段本地音频无法播放。请重试，或检查文件格式。':'音频暂时无法播放，请检查网络或重新导入公开音频链接。')}
 });
 audio.addEventListener('loadedmetadata',()=>{
   resumeReady=true;
@@ -229,6 +236,11 @@ audio.addEventListener('loadedmetadata',()=>{
   }
 });
 audio.addEventListener('pause',()=>{if(resumeReady&&audio.readyState)checkpoint(audio.currentTime,true);});
+audio.addEventListener('playing',()=>{
+  if(!episode||Date.now()-(episode.lastPlayedAt||0)<60000)return;
+  episode.lastPlayedAt=Date.now();
+  void persist();
+});
 audio.addEventListener('ended',()=>{if(resumeReady&&audio.readyState)void savePosition(audio.currentTime,true,true);});
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden)checkpoint(audio.currentTime,true);
@@ -236,7 +248,7 @@ document.addEventListener('visibilitychange',()=>{
   if(!document.hidden)void deviceSync?.refresh();
 });
 addEventListener('pagehide',()=>{
-  if(!audio.paused)checkpoint(audio.currentTime,true);
+  if(resumeReady&&!audio.seeking)checkpoint(audio.currentTime,true);
   else void deviceSync?.flush();
 });
 addEventListener('online',()=>void deviceSync?.refresh());
@@ -260,11 +272,11 @@ function transport(){
   const at=bySegment?segmentOwners[lane]:lane;
   const count=bySegment?studySegments.length:lines.length;
   const range=unitRange(),timed=Boolean(validCue(line));
-  const repeating=bySegment?Boolean(player.range?.loop&&sameRange(range,player.range)):
-    player.options.mode==='sentence'&&!player.range;
+  const repeating=Boolean(player.range?.loop||player.options.mode==='sentence');
+  const arm=episode?.loop?.mode==='ab'&&player.range?.loop;
   const canSeek=Boolean(source&&(audio.duration>0&&Number.isFinite(audio.duration)||episode?.duration>0));
   const rate=prefs.rate||1;
-  const key=[Boolean(source),bySegment,at,count,Boolean(range),timed,repeating,player.options.pauseAtEnd,canSeek,rate].join('|');
+  const key=[Boolean(source),bySegment,at,count,Boolean(range),timed,repeating,arm,player.options.pauseAtEnd,canSeek,rate].join('|');
   if(key===transportKey)return;
   transportKey=key;
   const label=bySegment?'段':'句';
@@ -272,9 +284,10 @@ function transport(){
   disable('speed',!source);
   disable('previous',!count||at==null||at<=0);
   disable('next',!count||at==null||at>=count-1);
-  disable('repeat',!source||!range);
+  disable('repeat',!source||!range&&!repeating);
   disable('playUnit',!source||!range);
-  for(const [id,value] of [['previous','上一'+label],['next','下一'+label],['repeat','本'+label+'循环']]){
+  disable('loopSettings',!source);
+  for(const [id,value] of [['previous','上一'+label],['next','下一'+label],['repeat',arm?'关闭 A–B 循环':'本'+label+'循环']]){
     attribute($(id),'aria-label',value);
     attribute($(id),'title',value+(id==='repeat'?' (R)':id==='previous'?' (←)':' (→)'));
   }
@@ -519,8 +532,8 @@ function emptyReader(){
   const canResume=!episode&&Boolean(RESUME_API);
   headline.textContent=episode?'导入这期的文稿':canResume?'继续上次学习':'开始精听';
   const hint=document.createElement('p');
-  hint.textContent=episode?'PDF 导入后可逐句查看原文和译文。':canResume?
-    '这台设备还没有节目。可以连接私密续听链接，或导入新节目。':'导入播客链接，再添加这期的 PDF 文稿。';
+  hint.textContent=episode?'添加文稿后，可逐句查看原文和译文。':canResume?
+    '这台设备还没有节目。可以连接私密续听链接，或导入新节目。':'导入播客链接或音频，再添加这期的文稿。';
   const actions=document.createElement('div');
   actions.className='sheetRow';
   if(canResume){
@@ -534,7 +547,7 @@ function emptyReader(){
   const action=document.createElement('button');
   action.type='button';
   action.className=canResume?'option importAction':'emptyAction importAction';
-  action.textContent=episode?'选择 PDF':'填写播客链接';
+  action.textContent=episode?'选择文稿':'填写播客链接';
   action.onclick=()=>{
     focusSource();
     if(episode)$('pdfFile').click();
@@ -565,6 +578,7 @@ function paintReader(){
   $('locate').hidden=blind||!lines.length||display!=='full';
   for(const kind of ['segment','focus','full'])attribute($(kind+'View'),'aria-pressed',String(view===kind));
   $('playUnit').hidden=!lines.length||display==='full';
+  $('loopSettings').hidden=!lines.length;
   text('playUnit',display==='segment'?'播放本段':'播放本句');
   $('editSegments').hidden=blind||!lines.length||display!=='segment';
   $('cueTiming').hidden=blind||!lines.length;
@@ -638,6 +652,7 @@ for(const [id,mode] of [['listenText','listen'],['englishText','english'],['bili
   const changesContent=textMode()==='listen'||mode==='listen';
   prefs.textMode=mode;
   prefs.bilingual=mode==='bilingual';
+  if(episode)episode.displayMode=mode;
   if(changesContent)paintReader();
   else{paintTranslationControls();paintSelection(false);}
   void persist();
@@ -775,16 +790,22 @@ async function alignEpisode(target){
 }
 
 function cueAt(lines,position){
-  const exact=lines.findIndex(line=>validCue(line)&&line.start<=position&&position<line.end);
-  if(exact>=0)return exact;
-  for(let i=lines.length-1;i>=0;i--)if(validCue(lines[i])&&lines[i].start<=position)return i;
-  return 0;
+  let exact=-1,previous=-1;
+  for(const [index,line] of lines.entries()){
+    if(!validCue(line)||line.start>position)continue;
+    if(previous<0||line.start>lines[previous].start)previous=index;
+    if(position<line.end&&(exact<0||line.start>lines[exact].start))exact=index;
+  }
+  return exact>=0?exact:Math.max(previous,0);
 }
 
 function resumeLane(lines,item){
   const cursor=item.resumeCue;
+  const stable=cursor?.lineId?lines.findIndex(line=>line.id===cursor.lineId):-1;
+  if(stable>=0)return stable;
   const line=Number.isInteger(cursor?.index)?lines[cursor.index]:null;
-  return line&&line.text===cursor.text&&(line.speaker||'')===cursor.speaker?cursor.index:cueAt(lines,item.position||0);
+  if(line&&line.text===cursor.text&&(line.speaker||'')===cursor.speaker)return cursor.index;
+  return cueAt(lines,item.position||0);
 }
 
 let opening=0;
@@ -805,6 +826,7 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
   source='';
   sourceFeedback('pdfStatus','');
   sourceFeedback('importStatus','');
+  sourceFeedback('audioStatus','');
   const label=episode?.title||(episode?'播客精听':'导入节目');
   text('title',label);
   $('title').lang=episode&&!/[\p{Script=Han}]/u.test(label)?'en':'zh-CN';
@@ -824,13 +846,13 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
     }catch{}
   }
   const lines=episode?.lines||[];
-  text('pdfLabel',episode?.pdfName||'选择 PDF 文稿');
-  text('pdfHint',lines.length?'已保存 '+lines.length+' 句 · 点击替换':episode?'添加这期的英文文稿':'先导入播客链接');
+  text('pdfLabel',episode?.pdfName||'选择文稿');
+  text('pdfHint',lines.length?'已保存 '+lines.length+' 句 · 点击替换':episode?'PDF、TXT、SRT 或 VTT':'先导入节目音频');
   text('sourceDescription',lines.length?'已保存 '+lines.length+' 句':'');
   $('pdfFile').disabled=!episode;
   $('sources').open=!lines.length;
   if(!episode){audio.removeAttribute('src');audio.load();player.emit();paintReader();return;}
-  const stored=episode.local?await get('audio:'+episode.id):null;
+  const stored=episode.local?await get('audio:'+episode.id).catch(()=>null):null;
   if(attempt!==opening)return;
   source=stored?(objectUrl=URL.createObjectURL(stored)):webAudio(episode.audio);
   const position=episode.position||0;
@@ -842,12 +864,15 @@ async function selectEpisode(item,{saveOutgoing=true}={}){
     const segment=currentSegment();
     if(segment?.range&&episode.loop?.mode==='segment'&&episode.loop.segmentId===segment.id){
       player.setRange(segment.range,{loop:true});
+    }else if(episode.loop?.mode==='ab'){
+      const {a,b}=episode.loop;
+      if(Number.isFinite(a)&&b-a>=.25&&(!(episode.duration>0)||b<=episode.duration+.01))player.setRange({start:a,end:b},{loop:true});
     }
   }else{
     audio.removeAttribute('src');
     audio.load();
     player.emit();
-    report('这期节目需要重新导入有效的音频链接。');
+    report(episode.local?'本机缺少这期的音频文件。重新选择原音频即可恢复播放。':'这期节目需要重新导入有效的音频链接。');
   }
   paintReader();
   if(readerView()==='full')locateCurrent();
@@ -870,6 +895,7 @@ function selectCue(index,play=false){
   }
   report('');
   const targetIndex=lane;
+  if(episode.loop?.mode==='ab'&&player.range?.loop&&(line.start<player.range.start||line.start>=player.rangeEnd()))stopLoop();
   void savePosition(line.start,!play,true);
   player.sentence(targetIndex,play);
   lane=targetIndex;
@@ -904,6 +930,8 @@ function commitSeek(requested){
   const duration=Number.isFinite(audio.duration)?audio.duration:episode?.duration||Infinity;
   const position=Math.max(0,Math.min(duration,requested));
   seekChanged=false;
+  const active=player.range;
+  if(active?.loop&&(position<active.start||position>=player.rangeEnd()))stopLoop();
   if(episode.lines?.length)lane=cueAt(episode.lines,position);
   void savePosition(position,true,true);
   player.seek(position);
@@ -931,7 +959,8 @@ function startStudyRange(range,index,{position=range.start,loop=false,play=true}
 function stepSegment(direction){
   const segment=studySegments[segmentOwners[lane]+direction];
   if(!segment)return;
-  const loop=Boolean(player.range?.loop);
+  const loop=episode.loop?.mode==='segment'&&Boolean(player.range?.loop);
+  if(episode.loop?.mode==='ab')stopLoop();
   if(segment.range){
     if(loop)episode.loop={...episode.loop,mode:'segment',segmentId:segment.id};
     startStudyRange(segment.range,segment.indices[0],{loop,play:!audio.paused});
@@ -957,33 +986,66 @@ seek.onkeydown=event=>{
 };
 seek.onpointercancel=()=>{seekChanged=false;player.emit();};
 $('repeat').onclick=()=>{
+  if(player.range?.loop||player.options.mode==='sentence'){stopLoop();return;}
   if(!episode||!unitRange())return;
   if(inSegmentView()){
     const segment=currentSegment();
-    const loop=!(player.range?.loop&&sameRange(player.range,segment.range));
-    episode.loop={...episode.loop,mode:loop?'segment':'episode',segmentId:loop?segment.id:null};
-    if(loop){
-      const position=currentPosition();
-      const inside=position>=segment.range.start&&(segment.range.end===null||position<segment.range.end);
-      startStudyRange(segment.range,inside?lane:segment.indices[0],{loop,play:!audio.paused,
-        position:inside?position:segment.range.start});
-    }else{player.clearRange();void persist();}
+    episode.loop={...episode.loop,mode:'segment',segmentId:segment.id};
+    const position=currentPosition();
+    const inside=position>=segment.range.start&&(segment.range.end===null||position<segment.range.end);
+    startStudyRange(segment.range,inside?lane:segment.indices[0],{loop:true,play:!audio.paused,
+      position:inside?position:segment.range.start});
+    void persist();
     return;
   }
   player.clearRange();
-  const loop=player.options.mode!=='sentence';
-  episode.loop={...episode.loop,mode:loop?'sentence':'episode'};
+  episode.loop={...episode.loop,mode:'sentence'};
   player.configure({mode:episode.loop.mode});
   const position=resumeReady?audio.currentTime:episode.position||0;
-  if(loop&&(position<episode.lines[lane].start||position>=episode.lines[lane].end))player.sentence(lane,false);
+  if(position<episode.lines[lane].start||position>=episode.lines[lane].end)player.sentence(lane,false);
   void persist();
   transport();
 };
+function stopLoop(){
+  if(!episode)return;
+  episode.loop={...episode.loop,mode:'episode',segmentId:null};
+  player.clearRange();
+  player.configure({mode:'episode'});
+  void persist();
+}
+function openLoopSettings(trigger){
+  if(!source)return;
+  const target=episode,position=currentPosition(),saved=target.loop;
+  openSheet('A–B 区间循环','<p class="note">输入起止秒数，或取当前播放位置。至少留出 0.25 秒。</p>'+
+    '<label>A 起点（秒）<input id="loopFrom" class="dialogInput" type="number" min="0" step=".05"></label>'+
+    '<label>B 终点（秒）<input id="loopTo" class="dialogInput" type="number" min="0" step=".05"></label>'+
+    '<div class="sheetRow"><button id="markLoopFrom" class="option">当前位置设为 A</button><button id="markLoopTo" class="option">当前位置设为 B</button></div>'+
+    '<div class="sheetRow"><button id="startLoop" class="primary">启用区间循环</button><button id="stopLoop" class="option">关闭循环</button></div><p id="loopError" role="status" class="note"></p>',trigger);
+  $('loopFrom').value=Number.isFinite(saved?.a)?saved.a:position.toFixed(2);
+  $('loopTo').value=Number.isFinite(saved?.b)?saved.b:'';
+  for(const [button,field] of [['markLoopFrom','loopFrom'],['markLoopTo','loopTo']])$(button).onclick=()=>{$(field).value=currentPosition().toFixed(2);};
+  $('stopLoop').onclick=()=>{stopLoop();sheet.close();};
+  $('startLoop').onclick=()=>{
+    if(episode!==target)return;
+    try{
+      const duration=resumeReady?audio.duration:target.duration;
+      const {start,end}=checkedTiming($('loopFrom').value,$('loopTo').value,duration);
+      if(start===null||end-start<.25)throw Error('请选择至少 0.25 秒的有效区间。');
+      target.loop={...saved,mode:'ab',a:start,b:end};
+      startStudyRange({start,end},cueAt(target.lines||[],start),{loop:true,play:!audio.paused});
+      void persist();
+      sheet.close();
+    }catch(error){text('loopError',error.message);}
+  };
+}
+$('loopSettings').onclick=()=>openLoopSettings($('loopSettings'));
 $('playUnit').onclick=()=>{
   const range=unitRange();
   if(!range)return;
+  const wasLooping=Boolean(player.range?.loop||player.options.mode==='sentence');
   episode.loop={...episode.loop,mode:'episode',segmentId:null};
   startStudyRange(range,inSegmentView()?currentSegment().indices[0]:lane);
+  if(wasLooping)void persist();
 };
 $('editSegments').onclick=()=>{
   const target=episode;
@@ -1001,7 +1063,7 @@ $('editSegments').onclick=()=>{
     const next=editSegments(target.lines,target.segmentPlan,{id:selected,...action});
     if(!next)return;
     target.segmentPlan=next;
-    if(action.type!=='move'&&player.range){
+    if(action.type!=='move'&&player.range&&target.loop?.mode!=='ab'){
       player.clearRange();
       if(target.loop?.mode==='segment')target.loop.mode='episode';
     }
@@ -1050,10 +1112,14 @@ $('editSegments').onclick=()=>{
 };
 $('speed').onclick=()=>{
   const selected=Number(prefs.rate)||1;
-  const rates=[.75,.85,1,1.1,1.25];
+  const rates=[.75,.85,1,1.1,1.25,1.5];
   if(Number.isFinite(selected)&&selected>=.5&&selected<=2&&!rates.includes(selected))rates.push(selected);
   rates.sort((a,b)=>a-b);
-  openSheet('播放速度','<div class="speedOptions">'+rates.map(rate=>'<button type="button" class="option" data-rate="'+rate+'" aria-pressed="'+(rate===selected)+'">'+rate+'×</button>').join('')+'</div>',$('speed'));
+  openSheet('播放速度','<div class="speedOptions">'+rates.map(rate=>'<button type="button" class="option" data-rate="'+rate+'" aria-pressed="'+(rate===selected)+'">'+rate+'×</button>').join('')+'</div>'+
+    '<div class="sheetRow"><button class="option" id="jumpBack">后退 15 秒</button><button class="option" id="jumpAhead">前进 15 秒</button><button class="option" id="loopFromSpeed">A–B 循环</button></div>',$('speed'));
+  $('jumpBack').onclick=()=>{commitSeek(currentPosition()-15);sheet.close();};
+  $('jumpAhead').onclick=()=>{commitSeek(currentPosition()+15);sheet.close();};
+  $('loopFromSpeed').onclick=()=>openLoopSettings($('speed'));
   for(const button of document.querySelectorAll('[data-rate]'))button.onclick=()=>{
     prefs.rate=+button.dataset.rate;
     player.configure({rate:prefs.rate});
@@ -1108,6 +1174,9 @@ document.addEventListener('keydown',event=>{
   const row=event.target.closest?.('.transcriptLine,.segmentLine');
   if(!row&&event.target.closest?.('input,textarea,select,a,button,summary,[contenteditable]'))return;
   if(row&&!['ArrowLeft','ArrowRight','KeyR'].includes(event.code))return;
+  if(source&&['KeyJ','KeyL'].includes(event.code)){
+    event.preventDefault();commitSeek(currentPosition()+(event.code==='KeyJ'?-15:15));return;
+  }
   const actions={Space:'play',ArrowLeft:'previous',ArrowRight:'next',KeyR:'repeat',KeyF:'immersion'};
   const control=$(actions[event.code]);
   if(!control||control.disabled||control.hidden)return;
@@ -1146,6 +1215,14 @@ function addEpisodeChoice(item,description,choose){
     meta.textContent=description;
     content.append(meta);
   }
+  if(item.position>0&&item.duration>0){
+    const progress=document.createElement('progress');
+    progress.className='libraryProgress';
+    progress.max=item.duration;
+    progress.value=Math.min(item.position,item.duration);
+    progress.setAttribute('aria-label','已听 '+Math.round(100*progress.value/progress.max)+'%');
+    content.append(progress);
+  }
   const arrow=document.createElement('span');
   arrow.className='symbol chevron';
   arrow.setAttribute('aria-hidden','true');
@@ -1159,8 +1236,13 @@ $('library').onclick=()=>void openLibrary();
 async function refreshLibrary(){
   if(privateSite||libraryState!=='ready')return;
   await saveQueue;
-  const saved=await get('library')||{};
-  for(const [id,item] of Object.entries(saved)){
+  const [saved,settings]=await Promise.all([get('library'),get('prefs')]);
+  prefs.removedEpisodes=settings?.removedEpisodes||{};
+  for(const id of Object.keys(prefs.removedEpisodes)){
+    if(id!==episode?.id)delete library[id];
+    delete savedWorkspace.library[id];
+  }
+  for(const [id,item] of Object.entries(saved||{})){
     if(id===episode?.id)continue;
     library[id]=item;
     savedWorkspace.library[id]=structuredClone(item);
@@ -1168,7 +1250,9 @@ async function refreshLibrary(){
 }
 async function openLibrary(message='',trigger=$('library')){
   openSheet('节目库','<p class="note" id="libraryMessage" role="status"></p>'+
-    '<input id="librarySearch" class="dialogInput" type="search" placeholder="搜索节目" aria-label="搜索节目" hidden>'+
+    '<div id="libraryFilters" class="libraryFilters" hidden><input id="librarySearch" class="dialogInput" type="search" placeholder="搜索节目" aria-label="搜索节目">'+
+    '<select id="libraryFilter" class="dialogInput" aria-label="筛选节目"><option value="all">全部</option><option value="favorite">已收藏</option><option value="active">续听中</option></select>'+
+    '<select id="librarySort" class="dialogInput" aria-label="节目排序"><option value="recent">最近播放</option><option value="title">按标题</option></select></div>'+
     '<div id="choices"></div><div class="sheetRow">'+
     '<button type="button" class="primary" id="addFromLibrary">添加节目</button>'+
     '<button type="button" class="option" id="restoreLibrary">恢复备份</button>'+
@@ -1188,22 +1272,26 @@ async function openLibrary(message='',trigger=$('library')){
   await boot;
   try{await refreshLibrary();}catch{message='暂时无法读取本机节目。可以重开节目库或恢复备份。';}
   if($('libraryMessage')!==messageNode||!$('sheet').open)return;
-  const items=Object.values(library).sort((first,second)=>
-    Number(second.id===episode?.id)-Number(first.id===episode?.id)||(second.positionAt||0)-(first.positionAt||0));
   const search=$('librarySearch');
-  search.hidden=items.length<2;
-  $('saveLibraryBackup').hidden=!items.length;
+  const filter=$('libraryFilter'),sort=$('librarySort');
   $('saveLibraryBackup').onclick=exportLibrary;
   const paint=()=>{
+    const items=Object.values(library);
+    $('libraryFilters').hidden=!items.length;
+    $('saveLibraryBackup').hidden=!items.length;
     const query=search.value.trim().toLocaleLowerCase();
-    const results=items.filter(item=>[item.title,item.show].some(field=>String(field||'').toLocaleLowerCase().includes(query)));
+    const results=items.filter(item=>
+      [item.title,item.show].some(field=>String(field||'').toLocaleLowerCase().includes(query))&&
+      (filter.value==='all'||(filter.value==='favorite'?item.favorite===true:item.position>0&&!episodeComplete(item))));
+    results.sort((a,b)=>sort.value==='title'?String(a.title||'').localeCompare(String(b.title||'')):recentEpisode(b)-recentEpisode(a));
     messageNode.textContent=message||(libraryState==='error'?'浏览器暂时无法读取节目资料。':
       items.length?results.length?(query?'找到 ':'')+results.length+' 期节目':'没有匹配的节目。':
       '当前浏览器的节目库为空。可添加链接，或从原设备导出备份后恢复。');
     $('choices').replaceChildren();
     for(const item of results){
       const active=item.id===episode?.id;
-      const description=[item.show,active?'当前节目':null,item.position>0?'续听 '+clock(item.position):null].filter(Boolean).join(' · ');
+      const description=[item.show||(item.local?'本地音频':null),active?'当前节目':null,
+        item.position>0?(episodeComplete(item)?'已听完':'续听 '+clock(item.position)):null].filter(Boolean).join(' · ');
       const row=addEpisodeChoice(item,description,async()=>{
         $('sheet').close();
         if(active)return;
@@ -1215,10 +1303,136 @@ async function openLibrary(message='',trigger=$('library')){
         await persist();
       });
       if(active)row.setAttribute('aria-current','true');
+      const group=document.createElement('div');
+      group.className='libraryRow';
+      row.before(group);
+      const favorite=document.createElement('button');
+      favorite.type='button';
+      favorite.className='option favoriteEpisode';
+      const updateFavorite=()=>{
+        favorite.textContent=item.favorite?'★':'☆';
+        favorite.setAttribute('aria-label','收藏 '+item.title);
+        favorite.setAttribute('aria-pressed',String(Boolean(item.favorite)));
+      };
+      updateFavorite();
+      favorite.onclick=async()=>{
+        const was=item.favorite;
+        item.favorite=!was;
+        updateFavorite();
+        favorite.disabled=true;
+        if(!await persist()){
+          item.favorite=was;
+          updateFavorite();
+          messageNode.textContent='暂时无法保存收藏，请重试。';
+        }else if(filter.value==='favorite'&&!item.favorite){
+          paint();
+          filter.focus();
+        }
+        favorite.disabled=false;
+      };
+      const manage=document.createElement('button');
+      manage.type='button';
+      manage.className='option manageEpisode';
+      manage.textContent='管理';
+      manage.setAttribute('aria-label','管理 '+item.title);
+      manage.onclick=()=>openEpisodeManager(item);
+      group.append(row,favorite,manage);
     }
   };
   search.oninput=paint;
+  filter.onchange=sort.onchange=paint;
   paint();
+}
+function recentEpisode(item){return Math.max(item.lastPlayedAt||0,item.positionAt||0,item.addedAt||0);}
+function episodeComplete(item){return item.duration>0&&item.position>=item.duration;}
+
+function openEpisodeManager(item){
+  openSheet('管理节目','<label>单集标题<input id="episodeTitleEdit" class="dialogInput" maxlength="160"></label>'+
+    '<label>播客名称<input id="episodeShowEdit" class="dialogInput" maxlength="160"></label>'+
+    '<p class="note" id="episodeManageStatus" role="status"></p><div class="sheetRow">'+
+    '<button type="button" class="primary" id="saveEpisodeDetails">保存</button>'+
+    '<button type="button" class="option" id="restartEpisode">从头开始</button>'+
+    '<button type="button" class="option destructive" id="deleteEpisode">删除本机节目</button>'+
+    '<button type="button" class="option" id="backToLibrary">返回节目库</button></div>');
+  $('episodeTitleEdit').value=item.title;
+  $('episodeShowEdit').value=item.show||'';
+  const message=$('episodeManageStatus');
+  const actions=['saveEpisodeDetails','restartEpisode','deleteEpisode','backToLibrary'].map($);
+  const setBusy=busy=>actions.forEach(button=>{button.disabled=busy;});
+  $('backToLibrary').onclick=()=>void openLibrary();
+  $('saveEpisodeDetails').onclick=async()=>{
+    const title=$('episodeTitleEdit').value.trim(),show=$('episodeShowEdit').value.trim();
+    if(!title){message.textContent='请填写单集标题。';return;}
+    const previous={title:item.title,show:item.show};
+    setBusy(true);
+    Object.assign(item,{title,show});
+    if(!await persist()){
+      Object.assign(item,previous);
+      message.textContent='暂时无法保存标题，请重试。';
+      setBusy(false);
+      return;
+    }
+    if(item===episode){
+      text('title',title);
+      $('title').lang=/[\p{Script=Han}]/u.test(title)?'zh-CN':'en';
+      text('nowTitle',title);
+      text('channel',show||'播客精听');
+      nowSubtitle=show?'节目库 · '+show:'节目库';
+      attribute($('library'),'aria-label',title+'，打开节目库');
+      const metadata=navigator.mediaSession?.metadata;
+      if(metadata){metadata.title=title;metadata.album=show||'English Focus';}
+      paintEpisodeCovers();
+      player.emit();
+    }
+    if(message.isConnected)void openLibrary('节目资料已保存。');
+  };
+  $('restartEpisode').onclick=async()=>{
+    setBusy(true);
+    if(item===episode){
+      player.pause();
+      player.clearRange();
+      player.configure({mode:'episode'});
+      if(source)commitSeek(0);
+      lane=item.lines?.length?0:-1;
+    }
+    const lastPosition=item.positionAt||0;
+    item.position=0;
+    item.positionAt=Math.max(Date.now(),lastPosition+1);
+    delete item.loop;
+    delete item.resumeCue;
+    if(item===episode){player.emit();paintSelection();}
+    const saved=await persist();
+    if(!message.isConnected)return;
+    if(saved)void openLibrary('已将这期节目的进度重置到开头。');
+    else{message.textContent='暂时无法保存重置结果，请重试。';setBusy(false);}
+  };
+  const removeButton=$('deleteEpisode');
+  removeButton.onclick=async()=>{
+    if(!removeButton.hasAttribute('data-confirm')){
+      removeButton.setAttribute('data-confirm','');
+      removeButton.textContent='确认删除';
+      message.textContent='确定删除本机的节目、文稿和续听进度？';
+      return;
+    }
+    setBusy(true);
+    const active=item===episode,previousLast=prefs.last;
+    if(active)player.pause();
+    delete library[item.id];
+    const next=active?Object.values(library).sort((a,b)=>recentEpisode(b)-recentEpisode(a))[0]:episode;
+    if(prefs.last===item.id)prefs.last=next?.id||'';
+    const removed=prefs.removedEpisodes??={};
+    removed[item.id]=true;
+    if(!await persist({removeId:item.id})){
+      delete removed[item.id];
+      library[item.id]=item;
+      prefs.last=previousLast;
+      message.textContent='暂时无法删除节目，请重试。';
+      setBusy(false);
+      return;
+    }
+    if(active)await selectEpisode(next,{saveOutgoing:false});
+    if(message.isConnected)void openLibrary('已删除本机节目。');
+  };
 }
 function exportLibrary(){
   const blob=new Blob([JSON.stringify({version:1,episodes:Object.values(library),prefs:{last:prefs.last}})],
@@ -1230,7 +1444,7 @@ function exportLibrary(){
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
 function openRecoverySheet(){
-  openSheet('恢复节目库','<p class="note">选择 English Focus 的备份文件，或粘贴以前导出的备份内容。资料保存在当前浏览器。</p>'+
+  openSheet('恢复节目库','<p class="note">选择 English Focus 的备份文件，或粘贴以前导出的备份内容。本地音频需要另存，恢复节目后可重新选择原文件。</p>'+
     '<label>备份文件<input id="backupFile" type="file" accept=".json,application/json"></label>'+
     '<label>备份内容<textarea class="dialogInput" id="backupText" rows="4" placeholder="可粘贴备份内容"></textarea></label>'+
     '<p class="note" id="backupStatus" role="status"></p><div class="sheetRow">'+
@@ -1266,8 +1480,10 @@ function openRecoverySheet(){
           paintReader();
         }
       }
-      const saved=await persist();
+      const restoreIds=imported.episodes.map(item=>item.id).filter(id=>Object.hasOwn(outcome.library,id));
+      const saved=await persist({restoreIds});
       if(!saved)throw Error('浏览器未能保存恢复结果，请保留原备份后重试。');
+      for(const id of restoreIds)delete prefs.removedEpisodes?.[id];
       void openLibrary('已恢复 '+outcome.added+' 期，补全 '+outcome.merged+' 期。');
     }catch(error){if($('backupStatus'))text('backupStatus',error.message);}
     finally{confirm.disabled=false;}
@@ -1283,7 +1499,7 @@ async function useEpisode(item){
   if(isTea)item={...item,id:'bbc-tea',title:'Talking about tea',audio:TEA_AUDIO};
   if(!canImport(item.id)||!address(item.audio))throw Error('这期节目的播放地址无效。请换用公开 HTTPS 音频链接。');
   const found=findExisting(item);
-  const entry=found||{id:item.id,title:item.title,show:item.show||'',cover:address(item.cover)?.href||'',audio:item.audio,guid:item.guid||'',duration:item.duration||null,lines:[],position:0};
+  const entry=found||{id:item.id,title:item.title,show:item.show||'',cover:address(item.cover)?.href||'',audio:item.audio,guid:item.guid||'',duration:item.duration||null,lines:[],position:0,addedAt:Date.now()};
   if(found&&!address(found.cover)&&address(item.cover))found.cover=address(item.cover).href;
   library[entry.id]=entry;
   prefs.last=entry.id;
@@ -1293,7 +1509,8 @@ async function useEpisode(item){
     paintEpisodeCovers();
     if(!episode.lines?.length)paintReader();
   }
-  if(!await persist())throw Error('节目可在本次打开期间播放，浏览器未能保存。请重新导入以重试保存。');
+  if(!await persist({restoreIds:[entry.id]}))throw Error('节目可在本次打开期间播放，浏览器未能保存。请重新导入以重试保存。');
+  if(prefs.removedEpisodes)delete prefs.removedEpisodes[entry.id];
 }
 async function episodesFrom(url){
   if(/\.(mp3|m4a|aac|ogg|wav|opus)$/i.test(url.pathname)){
@@ -1348,7 +1565,7 @@ $('importForm').onsubmit=async event=>{
     if(operation!==attempt)return;
     const ready=()=>{
       if(address(field.value.trim())?.href===target.href)field.value='';
-      sourceFeedback('importStatus',episode?.lines?.length?'':'音频已就绪，可以添加 PDF 文稿。');
+      sourceFeedback('importStatus',episode?.lines?.length?'':'音频已就绪，可以添加文稿。');
     };
     if(options.length===1)await useEpisode(options[0]);
     else{
@@ -1378,6 +1595,66 @@ $('importForm').onsubmit=async event=>{
   finally{importing=false;$('resolve').disabled=false;}
 };
 
+const audioFormats={
+  mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',ogg:'audio/ogg',
+  opus:'audio/ogg; codecs=opus',flac:'audio/flac',webm:'audio/webm',
+};
+function fileExtension(file){return file.name.split('.').at(-1)?.toLowerCase();}
+async function digestFile(file){
+  if(!crypto.subtle)throw Error('文件导入需要安全网页连接，请从原网址打开。');
+  const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+  return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+function matchesAudioHeader(bytes,format){
+  const tag=(offset,value)=>Array.from(value).every((char,index)=>bytes[offset+index]===char.charCodeAt(0));
+  const sync=bytes[0]===255&&(bytes[1]&224)===224;
+  return {
+    mp3:tag(0,'ID3')||sync,m4a:tag(4,'ftyp'),aac:tag(0,'ID3')||sync,
+    wav:(tag(0,'RIFF')||tag(0,'RF64'))&&tag(8,'WAVE'),ogg:tag(0,'OggS'),opus:tag(0,'OggS'),
+    flac:tag(0,'fLaC'),webm:bytes[0]===26&&bytes[1]===69&&bytes[2]===223&&bytes[3]===163,
+  }[format];
+}
+$('audioFile').onchange=async event=>{
+  const file=event.target.files[0];
+  event.target.value='';
+  if(!file||readingAudio)return;
+  const input=event.target;
+  readingAudio=input.disabled=true;
+  sourceFeedback('audioStatus','正在检查音频文件…');
+  try{
+    await boot;
+    if(libraryState!=='ready')throw Error('浏览器暂时无法保存音频，请稍后重试。');
+    if(!file.size||file.size>100*1024*1024)throw Error('请选择 100 MB 以内的非空音频文件。');
+    const format=fileExtension(file);
+    if(!Object.hasOwn(audioFormats,format)||!audio.canPlayType(audioFormats[format]))
+      throw Error('当前浏览器无法播放这种格式。请尝试 MP3 或 M4A。');
+    if(!matchesAudioHeader(new Uint8Array(await file.slice(0,16).arrayBuffer()),format))
+      throw Error('文件内容与音频格式不符，请选择原始音频。');
+    const hash=await digestFile(file);
+    await checkpoint(audio.currentTime,true);
+    await refreshLibrary();
+    const id=episode?.local&&episode.audioHash===hash?episode.id:'local:'+hash;
+    const existing=library[id];
+    const entry=existing||{id,local:true,audioHash:hash,fileName:file.name,title:file.name.replace(/\.[^.]+$/,'')||'本地音频',lines:[],position:0,addedAt:Date.now()};
+    const oldLast=prefs.last,oldAt=prefs.lastAt;
+    library[id]=entry;
+    prefs.last=id;
+    prefs.lastAt=Date.now();
+    if(!await persist({media:{id,blob:file},restoreIds:[id]})){
+      if(!existing)delete library[id];
+      prefs.last=oldLast;
+      prefs.lastAt=oldAt;
+      throw Error('无法保存音频。请检查浏览器剩余空间后重试。');
+    }
+    if(prefs.removedEpisodes)delete prefs.removedEpisodes[id];
+    if(episode!==entry||!source)await selectEpisode(entry,{saveOutgoing:false});
+    const feedback=existing?'已找到同一音频，保留原有文稿和进度。':'音频已保存在本机，可添加这期文稿。';
+    if($('sources').open)sourceFeedback('audioStatus',feedback);
+    else report(feedback);
+  }catch(error){sourceFeedback('audioStatus',error.message,true);}
+  finally{readingAudio=input.disabled=false;}
+};
+
 function splitPdf(text){
   return text.split(/\n+/).flatMap((row,paragraph)=>{
     const match=row.match(/^([\p{Lu}][\p{L} '-]{0,30}):\s+/u);
@@ -1388,35 +1665,65 @@ $('pdfFile').onchange=async event=>{
   const file=event.target.files[0];
   event.target.value='';
   if(!file)return;
-  if(!episode)return sourceFeedback('pdfStatus','请先导入播客链接，再选择这一期的 PDF。',true);
+  if(!episode)return sourceFeedback('pdfStatus','请先导入音频，再选择这一期的文稿。',true);
   const target=episode,request=++fileRequest;
+  const format=fileExtension(file);
+  const pdf=format==='pdf';
   readingPdf=true;
   $('pdfFile').disabled=true;
-  sourceFeedback('pdfStatus','正在读取 PDF…');
+  sourceFeedback('pdfStatus','正在读取文稿…');
   try{
-    const {readPdfTranscript}=await import('./pdf-transcript.js');
-    const result=await readPdfTranscript(file,(page,total)=>{
-      if(request===fileRequest&&episode===target)sourceFeedback('pdfStatus','正在读取 PDF · '+page+' / '+total+' 页');
-    });
+    if(!['pdf','txt','srt','vtt'].includes(format))throw Error('请选择 PDF、TXT、SRT 或 VTT 文稿。');
+    let lines;
+    if(pdf){
+      const {readPdfTranscript}=await import('./pdf-transcript.js');
+      const result=await readPdfTranscript(file,(page,total)=>{
+        if(request===fileRequest&&episode===target)sourceFeedback('pdfStatus','正在读取 PDF · '+page+' / '+total+' 页');
+      });
+      lines=splitPdf(result);
+    }else{
+      if(!file.size||file.size>2*1024*1024)throw Error('请选择 2 MB 以内的非空文本或字幕。');
+      const result=await file.text();
+      if(/[\u0000\ufffd]/.test(result))throw Error('无法读取文稿编码。请另存为 UTF-8 后重试。');
+      if(format!=='txt'&&!result.includes('-->'))throw Error('字幕缺少有效时间标记。请检查文件格式。');
+      lines=format==='txt'?splitPdf(result):parseTranscript(result,{preserveOrder:true});
+    }
     if(request!==fileRequest||episode!==target)return;
-    const lines=splitPdf(result);
-    if(!lines.length)throw Error('PDF 中没有找到可精听的文字。');
-    pdfDraft={target,lines,name:file.name};
-    openSheet('导入 PDF 文稿','<p class="note" id="pdfCount"></p><p id="pdfExample"></p><button type="button" class="primary" id="confirmPdf">使用这份文稿</button>',$('pdfFile'));
-    text('pdfCount',file.name+' · '+lines.length+' 句');
+    if(!lines.length||lines.some(line=>line.text.length>16000)||lines.length>8000)throw Error('未找到可用内容，或文稿超出单期容量。请检查文件。');
+    const fingerprint=crypto.subtle?await digestFile(file):'';
+    if(request!==fileRequest||episode!==target)return;
+    if(fingerprint&&fingerprint===target.transcriptFingerprint){
+      sourceFeedback('pdfStatus','这份文稿已导入，原来的校对和分组已保留。');
+      return;
+    }
+    pdfDraft={target,lines,name:file.name,fingerprint};
+    openSheet(pdf?'导入 PDF 文稿':'导入文稿','<p class="note" id="pdfCount"></p><p id="pdfExample"></p><button type="button" class="primary" id="confirmPdf">使用这份文稿</button>',$('pdfFile'));
+    const untimed=lines.filter(line=>!validCue(line)).length;
+    text('pdfCount',file.name+' · '+lines.length+' 句'+(untimed?' · '+untimed+' 句待对齐':' · 保留字幕时间标记'));
     text('pdfExample',lines[0].text);
     const confirm=$('confirmPdf');
     confirm.onclick=async()=>{
       if(pdfDraft?.target!==episode)return;
       confirm.disabled=true;
+      const previous={lines:target.lines,segmentPlan:target.segmentPlan,pdfName:target.pdfName,transcriptFingerprint:target.transcriptFingerprint};
       stopTranslation();
       stopAlignment();
       target.lines=mergeImportedTranscript(target.lines||[],pdfDraft.lines);
       prepareEpisode(target);
       rebuildSegments();
-      player.clearRange();
       target.pdfName=pdfDraft.name;
+      target.transcriptFingerprint=pdfDraft.fingerprint;
+      const saved=await persist();
+      if(!saved){
+        Object.assign(target,previous);
+        if(episode===target)rebuildSegments();
+        text('pdfCount','暂时无法保存文稿，请释放浏览器空间后重试。');
+        confirm.disabled=false;
+        return;
+      }
       pdfDraft=null;
+      if(episode!==target)return;
+      if(target.loop?.mode!=='ab')player.clearRange();
       const position=resumeReady?audio.currentTime:target.position||0;
       player.lines=target.lines;
       player.index=player.find(position);
@@ -1426,13 +1733,10 @@ $('pdfFile').onchange=async event=>{
       text('sourceDescription',target.lines.length+' 句');
       $('sources').open=false;
       paintReader();
-      const saved=await persist();
-      if(episode!==target)return;
       if(confirm.isConnected&&sheet.open)sheet.close();
       const count=target.lines.filter(validCue).length;
-      report(saved?'已导入 '+target.lines.length+' 句。'+(count<target.lines.length?'翻译完成后可自动对齐时间轴。':''):
-        '已载入文稿，浏览器未能保存。请保留原 PDF 并重试。');
-      if(saved)translateEpisode(target);
+      report('已导入 '+target.lines.length+' 句。'+(count<target.lines.length?'翻译完成后可自动对齐时间轴。':''));
+      translateEpisode(target);
     };
     sourceFeedback('pdfStatus','');
   }catch(error){if(request===fileRequest&&episode===target)sourceFeedback('pdfStatus',error.message,true);}
@@ -1448,8 +1752,31 @@ $('cueTiming').onclick=()=>{
   openSheet('校准本句','<p id="editSentence"></p><label>句首（秒）<input class="dialogInput" type="number" min="0" step=".05" id="cueFrom"></label>'+
     '<label>句尾（秒）<input class="dialogInput" type="number" min="0" step=".05" id="cueTo"></label>'+
     '<div class="sheetRow"><button id="markFrom" class="option">播放位置作句首</button><button id="markTo" class="option">播放位置作句尾</button></div>'+
+    '<details id="reviewDetails"><summary>校对文稿</summary><div class="reviewFields">'+
+    '<p id="reviewHints" class="note"></p><label>英文原句<textarea id="reviewOriginal" class="dialogInput" rows="3" lang="en"></textarea></label>'+
+    '<label>中文译文<textarea id="reviewTranslation" class="dialogInput" rows="2"></textarea></label>'+
+    '<label>说话人<input id="reviewSpeaker" class="dialogInput" type="text"></label>'+
+    '<p id="reviewHistory" class="note" hidden></p><button id="reviewPrevious" class="option" hidden>载入上一版</button></div></details>'+
     '<button id="saveCue" class="primary">保存时间轴</button><p id="cueError" role="status" class="note"></p>',$('cueTiming'));
   text('editSentence',line.text);
+  text('reviewHints',transcriptIssues(target.lines,lane,target.duration).join(' · '));
+  const showDetails=prior=>{
+    $('reviewOriginal').value=prior.text||'';
+    $('reviewTranslation').value=prior.zh||'';
+    $('reviewSpeaker').value=prior.speaker||'';
+  };
+  showDetails(line);
+  const earlier=line.revisions?.at(-1);
+  if(earlier){
+    $('reviewHistory').hidden=false;
+    text('reviewHistory','已保留 '+line.revisions.length+' 次校对记录');
+    $('reviewPrevious').hidden=false;
+    $('reviewPrevious').onclick=()=>{
+      showDetails(earlier.previous);
+      $('cueFrom').value=earlier.previous.start??'';
+      $('cueTo').value=earlier.previous.end??'';
+    };
+  }
   $('cueFrom').value=line.start??position.toFixed(2);
   $('cueTo').value=line.end??'';
   for(const [id,field] of [['markFrom','cueFrom'],['markTo','cueTo']])$(id).onclick=()=>{$(field).value=currentPosition().toFixed(2)};
@@ -1459,9 +1786,16 @@ $('cueTiming').onclick=()=>{
     save.disabled=true;
     const prior={...line};
     try{
-      Object.assign(line,checkedTiming($('cueFrom').value,$('cueTo').value,audio.duration||target.duration));
+      const timingChanged=$('cueFrom').value!==String(line.start??position.toFixed(2))||$('cueTo').value!==String(line.end??'');
+      const changes=timingChanged?checkedTiming($('cueFrom').value,$('cueTo').value,audio.duration||target.duration):{};
+      const english=$('reviewOriginal').value.trim(),zh=$('reviewTranslation').value.trim(),speaker=$('reviewSpeaker').value.trim();
+      if(!english)throw Error('请输入英文原句。');
+      if(english!==line.text)changes.text=english;
+      if(zh!==(line.zh||'')){changes.zh=zh;changes.zhSource='manual';}
+      if(speaker!==(line.speaker||''))changes.speaker=speaker;
+      Object.assign(line,reviewedLine(line,changes));
       if(!await persist()){
-        for(const field of ['start','end','confidence']){
+        for(const field of [...Object.keys(changes),'revisions']){
           if(Object.hasOwn(prior,field))line[field]=prior[field];
           else delete line[field];
         }
@@ -1469,18 +1803,18 @@ $('cueTiming').onclick=()=>{
       }
       if(episode!==target)return;
       rebuildSegments();
-      player.clearRange();
+      if(timingChanged&&target.loop?.mode!=='ab')player.clearRange();
       player.lines=target.lines;
       if(save.isConnected&&sheet.open)sheet.close();
       paintReader();
-      report('已保存本句时间轴。');
+      report('已保存本句校对。');
     }catch(error){errorStatus.textContent=error.message;}
     finally{save.disabled=false;}
   };
 };
 
 function workspaceBusy(){
-  return importing||readingPdf||translationJob||alignmentJob||sheet.open;
+  return importing||readingPdf||readingAudio||translationJob||alignmentJob||sheet.open;
 }
 async function installUpdate(){
   const waiting=updateRegistration?.waiting;
@@ -1579,6 +1913,8 @@ async function applyDeviceWorkspace(incoming,expected){
   const {applySyncedEpisode,readSyncedFocus}=await import('./device-sync.js');
   const newest=await sendableWorkspace();
   if(!canApplyDeviceWorkspace()||!sameValue(newest,expected))return false;
+  const saved=await get('prefs');
+  if(saved?.removedEpisodes?.[RESUME_EPISODE])return true;
   const record=incoming.library[RESUME_EPISODE];
   if(record&&!library[RESUME_EPISODE]?.local){
     library[RESUME_EPISODE]=applySyncedEpisode(library[RESUME_EPISODE],record);
@@ -1600,7 +1936,7 @@ async function applyDeviceWorkspace(incoming,expected){
   return persist();
 }
 function canApplyDeviceWorkspace(){
-  return audio.paused&&!translationJob&&!alignmentJob&&!importing&&!readingPdf&&
+  return audio.paused&&!translationJob&&!alignmentJob&&!importing&&!readingPdf&&!readingAudio&&
     (!sheet.open||Boolean($('devicePairCode')));
 }
 async function startDeviceSync(code){
@@ -1691,7 +2027,7 @@ const boot=Promise.all([get('library'),get('prefs'),pairingEnabled?get('device-r
     prefs.teaFocus={enabled:prefs.immersive,at:prefs.lastAt||initial.positionAt||1};
     void persist();
   }
-  if(initial||!pairingEnabled||(!storedDeviceCode&&!location.hash.startsWith('#resume=')))await selectEpisode(initial);
+  if(initial||!pairingEnabled||prefs.removedEpisodes?.[RESUME_EPISODE]||(!storedDeviceCode&&!location.hash.startsWith('#resume=')))await selectEpisode(initial);
   else{
     $('startupStatus').dataset.reported='';
     text('startupStatus','正在从加密续听恢复节目和进度…');

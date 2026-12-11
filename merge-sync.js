@@ -19,9 +19,11 @@ export function mergeRecords(key,before,local,remote){
     if(sameValue(a,b))return c;
     if(sameValue(a,c))return b;
     if(path==='lines'&&[a,b,c].every(Array.isArray)){
-      const stable=(left,right)=>left.length===right.length&&left.every((row,i)=>row.text===right[i].text&&row.speaker===right[i].speaker);
-      if(a.length===b.length&&a.length===c.length&&(stable(a,b)||stable(a,c))){
-        return a.map((line,i)=>merge(line,b[i],c[i],'lines.'+i));
+      if(a.length===b.length&&a.length===c.length){
+        const hasIds=[a,b,c].every(rows=>rows.every(row=>row.id));
+        const stable=(left,right)=>left.every((row,i)=>row.text===right[i].text&&row.speaker===right[i].speaker);
+        const sameIds=a.every((row,i)=>row.id===b[i].id&&row.id===c[i].id);
+        if(hasIds?sameIds:stable(a,b)||stable(a,c))return a.map((line,i)=>merge(line,b[i],c[i],'lines.'+i));
       }
     }
     if(path.startsWith('stats.')&&typeof b==='number'&&typeof c==='number'){
