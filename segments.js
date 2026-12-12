@@ -119,7 +119,12 @@ export function segmentTimeline(lines,plan,duration){
       return valid;
     });
     const valid=hasTime(from)&&ordered&&(!next&&to===null||hasTime(to)&&to>from&&(!hasTime(duration)||!duration||to<=duration+.02));
-    Object.assign(entry,{start:hasTime(from)?from:null,end:hasTime(to)?to:null,range:valid?{start:from,end:next?to:null}:null});
+    const check=entry.indices.some(index=>{
+      const line=lines[index],following=lines[index+1];
+      return !hasTime(line.start)||!hasTime(line.end)||line.end<=line.start||line.confidence==='low'||
+        (hasTime(following?.start)&&line.end>following.start+.02);
+    });
+    Object.assign(entry,{check,start:hasTime(from)?from:null,end:hasTime(to)?to:null,range:valid?{start:from,end:next?to:null}:null});
   }
   return entries;
 }

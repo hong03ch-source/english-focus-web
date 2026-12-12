@@ -46,7 +46,7 @@ export const putAll = entries => operation('readwrite', store => {
 
 // Read and write in the same transaction so another tab's imports never disappear
 // when this tab saves a playback position or a view preference.
-export async function saveWorkspace(before,after,{media,removeId,restoreIds=[]}={}){
+export async function saveWorkspace(before,after,{media,removeId,restoreIds=[],restoreAudio=[]}={}){
   const db=await openDatabase();
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('items','readwrite');
@@ -76,6 +76,11 @@ export async function saveWorkspace(before,after,{media,removeId,restoreIds=[]}=
       if(removed[prefs.last])delete prefs.last;
       if(removeId||restoreIds.length)prefs.removedEpisodes=removed;
       if(media&&!removed[media.id])store.put(media.blob,'audio:'+media.id);
+      for(const [id,blob] of restoreAudio){
+        const key='audio:'+id;
+        const existing=store.getKey(key);
+        existing.onsuccess=()=>{if(existing.result===undefined)store.put(blob,key);};
+      }
       store.put(library,'library');
       store.put(prefs,'prefs');
     };
@@ -127,12 +132,13 @@ export class Player {
     this.configure({rate});
   }
   configure(options = {}) {
-    this.cancelWait();
+    if ('mode' in options || 'repeats' in options) this.cancelWait();
     Object.assign(this.options, options);
     if (this.options.mode !== 'episode' || !this.options.pauseAtEnd) this.held = null;
     this.audio.preservesPitch = true;
     if ('webkitPreservesPitch' in this.audio) this.audio.webkitPreservesPitch = true;
-    this.audio.playbackRate = bound(Number(this.options.rate)||1,0.5,2);
+    const rate=bound(Number(this.options.rate)||1,0.5,2);
+    if(this.audio.playbackRate!==rate)this.audio.playbackRate=rate;
     if ('mode' in options || 'repeats' in options) this.repeat = 1;
     this.emit();
   }
@@ -255,11 +261,15 @@ export class Player {
       if(this.pending != null) {const time = this.pending; this.pending = null; this.seek(time);}
       audio.playbackRate = this.options.rate;
     }
-    if (event === 'error') this.callbacks.onError?.('音频加载失败。可以导入同一期节目的本地音频。');
+    if (event === 'error') {
+      this.cancelWait();
+      clearInterval(this.timer);
+      this.callbacks.onError?.('音频加载失败。可以导入同一期节目的本地音频。');
+    }
     if (event === 'playing') {
       this.lastWall = performance.now(); this.lastPosition = audio.currentTime;
       clearInterval(this.timer);
-      this.timer = setInterval(()=>this.tick(),35);
+      this.timer = setInterval(()=>this.tick(),25);
     }
     if (event === 'pause' || event === 'waiting' || event === 'ended') { clearInterval(this.timer); this.timer = null; }
     if (event === 'timeupdate' || event === 'ended') this.tick(event === 'ended');
@@ -273,7 +283,10 @@ export class Player {
     };
     if(delay > 0) {
       this.audio.pause();
+      this.seek(time);
+      if(index>=0)this.select(index);
       this.waitTimer = setTimeout(resume,delay*1000);
+      this.emit();
     } else resume();
   }
   tick(ended=false) {
@@ -289,7 +302,7 @@ export class Player {
         if(this.range.loop){
           this.repeat++;
           this.stats({repeats:1});
-          this.again(this.range.start,-1,0);
+          this.again(this.range.start,-1,opts.pauseSeconds);
         }else{
           this.rangeEnded=true;
           if(Number.isFinite(end)&&Math.abs(t-end)>.001)audio.currentTime=end;
@@ -330,7 +343,7 @@ export class Player {
       if(opts.restartOnEnd)this.again(0,-1,0);
       return;
     }
-    this.select(this.find(t));
+    if(opts.mode!=='sentence'||!timed(line)||t<line.start)this.select(this.find(t));
   }
   destroy() { this.pause(); clearInterval(this.timer); this.abort.abort(); }
 }
@@ -372,9 +385,12 @@ export function parseTranscript(input,{preserveOrder=false}={}) {
   const source = String(input).replace(/^\uFEFF/,'').replace(/\r/g,'').trim();
   const cues = [];
   if(source.includes('-->') || /^WEBVTT/.test(source)) {
-    const timing = /^(\d{1,3}:\d{2}(?::\d{2})?[.,]\d{1,3})\s+-->\s+(\d{1,3}:\d{2}(?::\d{2})?[.,]\d{1,3})/;
+    const timing = /^(\d{1,3}:[0-5]\d(?::[0-5]\d)?[.,]\d{1,3})\s+-->\s+(\d{1,3}:[0-5]\d(?::[0-5]\d)?[.,]\d{1,3})(?=\s|$)/;
     for(const block of source.split(/\n[ \t]*\n/)) {
+      if(/^NOTE(?:\s|$)/.test(block.trim()))continue;
       const rows = block.trim().split('\n'), i = rows.findIndex(row=>timing.test(row));
+      if(preserveOrder&&block.includes('-->')&&(i<0||rows.some((row,k)=>k!==i&&row.includes('-->'))))
+        throw Error('第 '+(cues.length+1)+' 条字幕的时间或分隔有误，请修正后重试。');
       if(i<0) continue;
       const [,from,to] = rows[i].match(timing);
       const payload = rows.slice(i+1).join(' ');
@@ -382,6 +398,7 @@ export function parseTranscript(input,{preserveOrder=false}={}) {
       const text = payload.replace(/<[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim();
       const cue = {start:stamp(from),end:stamp(to),text,...(speaker?{speaker}:{})};
       if(text && timed(cue)) cues.push(cue);
+      else if(preserveOrder)throw Error('第 '+(cues.length+1)+' 条字幕缺少正文或起止时间有误。');
     }
     if(!cues.length) throw new Error('字幕中没有可读取的有效时间区间');
     return preserveOrder?cues:cues.sort((a,b)=>a.start-b.start);
